@@ -29,6 +29,8 @@ sfere takes a live webcam feed of someone dancing with a glowing contact-jugglin
 - **Recording and virtual camera** (`sfere/outputs/`). Recording writes the output with the music, the camera (as shown, mirrored) and the music as WAV; the camera and WAV replay a session through `--video`/`--audio-file`. Frames are read back from the GPU one frame late through pixel buffers and fed to ffmpeg (VAAPI when a test encode works, else x264) with wall-clock timestamps; a slow encoder drops frames instead of stalling the show. The virtual camera uses v4l2loopback when a loopback device exists, else a PipeWire camera node through GStreamer's `pipewiresink` (this machine has no v4l2loopback and Secure Boot on, so PipeWire is what runs here).
 - **Agent control (MCP).** `sfere mcp` is a dependency-free stdio MCP server (same design as wanvid's) that forwards tools to a Unix control socket in the app (`sfere/control.py`, `$XDG_RUNTIME_DIR/sfere/control.sock`). Commands run on the main thread between frames through the same calls as the UI. Tools: status, scenes (list/get/select/new/rename/delete/move/reset), look, layers, bindings, effects, screenshot, show controls, recording, virtual camera, audio sources.
 - **Movement DJ** (`sfere/motion_tempo.py`, `sfere/music/`). The ball's velocity autocorrelated over 8 s gives the movement's cycle, folded into the genre's BPM range with 6 s hysteresis. Tracks come from Audius (server-side genre + BPM search; TIDAL and Spotify forbid third-party mixing, Beatport needs a licensed DJ app). Each track is decoded, gets a kick-led beat grid (tempo where the kicks repeat most sharply within ±1.5 % of Audius's tag, phase from kick onsets folded over a bar), and is stretched with ffmpeg's rubberband filter to the set's tempo. Two decks on one sample clock mix on a bar with an equal-power crossfade and bass swap; mid-track tempo changes re-render the rest of the track and splice it on a bar. Session-only caching per Audius's API terms.
+- **Front projection** (§10, `sfere/projection/`). The projector lights a wall, the performer is in front of it and the webcam sits on the projector. An automatic setup maps camera to projector (ArUco grids: 135/152 markers, 516 points within 1.1 camera pixels on the real wall), measures the delay (155 ms here) and how the camera sees projected colors, and steadies a DLP projector's colors for the camera. The ball is placed through the mapping, predicted ahead by the delay, a dark disc keeps light off it, and colors the camera could take for the ball are kept out of the projection. Corner pin, masks, test card and white test in the Projection tab; agent tools `projection`, `camera_snapshot`, `calibrate_ball`, `camera`. With the hanging test ball swinging in front of the projection: tracked in 100 % of polls in 6 of 8 scenes (Rave 94 %, Neon Shaders 87 %).
+- **Camera exposure at start.** The C920 picks its own exposure when the stream starts, so the exposure set just before it (§1.4) never applied (it ran at 168 instead of 24). The controls are now set again once frames arrive.
 - **Not done yet (M5):** NDI, OSC, Identify, borderless mode, and the test with a live performer in a dim room.
 
 ---
@@ -483,3 +485,30 @@ The video outputs use the **render resolution**, not the window size (§5.4). A 
 2. **Show the camera image under the effects?** Answered: no. The camera is used only for tracking.
 3. **Music source?** Answered: both audio inputs and audio from other applications, alone or mixed (§4.1).
 4. **One ball or several?** Default: one in version 1, with several as a stretch goal.
+
+---
+
+## 10. Front projection
+
+The projector lights a wall, the performer dances in front of it, and the webcam sits on top of the projector with the whole projection in view. The projector's light falls on the performer and the ball, and the camera sees the visuals. Tested with the green LED ball hanging from the ceiling and swinging in front of the projection.
+
+### 10.1 What the camera sees (measured)
+
+| Finding | Consequence |
+|---|---|
+| Lit by the projector, the ball's own color washes out: tracked in 421/421 frames with the projector black, 5/180 with it white, 0/120 with it grey. | A dark disc must keep the projector off the ball. It is essential to tracking, not cosmetic. |
+| Round trip projector → camera ≈ 150–200 ms (4K DLP projector, GNOME, C920). | The disc and the visuals are predicted ahead. A quadratic through the last 0.3 s of observations: 3.5 px median error at 0.2 s on the swing, against 7 px for constant velocity and 16 px for none (ball radius ≈ 9 px). |
+| The projector is DLP. At 2.4 ms the rolling shutter turns its color wheel into stripes about 90 rows apart; a projected chart row of 18 hues comes out as one color band. Many colors with any green in them look like the ball in some rows (avoided hues 32–198°). | At an exposure of one wheel turn (4.2 ms) the stripes vanish (row chroma RMS 0.066 → 0.0009) and only real look-alikes stay (82–158°). The setup finds that exposure by itself. |
+| The C920's white balance locks at 2000 K: projected green reads as 124° to the camera, spring green as 176°. | Dangerous colors are measured in the camera, not guessed from the output's hue. |
+| Under a fully lit wall the ball reads paler in the camera (glare, blurred edges) even inside the disc. | Near its predicted position, the tracker accepts a paler, dimmer ball (hysteresis); acquisition keeps the strict thresholds. |
+| A disc slightly off the ball lights its edge, the tracker sees a smaller ball, a disc sized from it shrinks: a runaway. | The disc keeps the largest recent ball size (8 s release) and stays a moment (0.6 s) where the ball was lost; while lost, the projection dims so the camera can find the ball. |
+| The GL driver queued frames ahead; the delay measured during the setup then differed from the show by 20–40 ms. | sfere waits for the GPU before each swap while projecting, in the setup and in the show, and adds the frame's own render time to the lead. |
+
+### 10.2 Design
+
+- **Coordinates.** Camera (raw, not mirrored), projector (the output window's frame), picture (the rendered scene); all x right, y down, 0..1 except the scene's GL textures.
+- **Mapping** (`mapping.py`): a homography from ArUco corner pairs (RANSAC in camera pixels, where the noise is), plus a cubic correction of the residuals when it helps (lens distortion).
+- **Setup** (`calibrate.py`): a script stepped once per frame. Black and white (where the projection is), stripes check and wheel-turn exposures, three black → white flashes (delay, less half a frame), three marker grids with their own ids, three color charts at different heights (216 colors, pixels sampled per patch). Frames count only after the measured delay plus a frame. About 12 s.
+- **Colors** (`colors.py`): a chart color is dangerous if 2 % of its pixels pass the tracker's ball test with a margin; dangerous output hues become bands. Palettes move to a band's edge; the output pushes any pixel in a band there too. Recalibrating the ball re-evaluates the stored samples at once.
+- **Output** (`output.py`): one pass in the projector's frame: the picture through the corner pin, the color guard, user masks, the ball's disc (a capsule over the predicted path ± 40 ms), dimming, guides.
+- **Not done:** automatic parallax. The camera sees the ball from a few centimeters off the projector's lens, so the disc can sit a little off the ball from the projector's side. On this rig the ball stayed dark with the whole wall lit white around it (tracked in 318 of 319 polls), so the error is within the disc's margin; **Disc offset** nudges it on other rigs. A performer mask (keeping light out of the performer's eyes) and an automatic fine-tune of the delay from the camera are natural next steps.

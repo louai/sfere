@@ -2,6 +2,11 @@
 
 States: tracking -> coasting (no detection for up to 250 ms) -> lost; re-acquiring
 from lost needs 2 consecutive detections. Positions are normalized camera coords.
+
+predict() looks further ahead than the render-time extrapolation, for front projection, where
+the picture reaches the wall about 0.2 s after the camera saw the ball: a quadratic through the
+last 0.3 s of observations carries a swing or an arc on (on a pendulum, 3.5 px median error at
+0.2 s ahead, against 7 px for constant velocity).
 """
 from __future__ import annotations
 
@@ -17,6 +22,9 @@ from .tracker import Observation
 COAST_S = 0.25
 REACQUIRE_N = 2
 MAX_EXTRAPOLATE_S = 0.1
+PREDICT_WINDOW_S = 0.3     # observations the prediction is fitted to
+MAX_LEAD_S = 0.4           # how far past the last observation predict() goes
+MAX_ACCEL = 20.0           # frame widths per s², a bound on the fitted curve
 
 
 @dataclass
@@ -34,6 +42,8 @@ class BallState:
     curvature: float = 0.0     # 0..1
     t: float = 0.0
     events: list = field(default_factory=list)  # names fired since last read
+    x_now: float = 0.5         # with a lead (state_at): where the ball is at t; x, y are t + lead
+    y_now: float = 0.5
 
 
 class BallFilter:
@@ -57,6 +67,8 @@ class BallFilter:
         self.speed = self.accel = self.curvature = 0.0
         self._peak_speed = 0.0
         self.history = deque(maxlen=600)  # (t, x, y) of accepted observations, for tests/debug
+        self._obs = deque(maxlen=64)      # raw accepted observations (t, x, y), for predict()
+        self._fit = None                  # (last observation time, coefficients) of the quadratic
 
     # ---------------------------------------------------------------------------------
     def _predict(self, t: float):
@@ -97,6 +109,7 @@ class BallFilter:
                     self.state = "lost"
                     self.lost_since = t
                     self._events.append("lost")
+                    self._obs.clear()
                 elif self.state == "tracking" and t - self.last_seen > 0.06:
                     self.state = "coasting"
                 return
@@ -110,6 +123,7 @@ class BallFilter:
                 self.x[:2] = (obs.x, obs.y)
                 self.state = "tracking"
                 self._events.append("found")
+                self._obs.clear()
             # Kalman update
             R = np.eye(2) * (self.r_pos / max(obs.conf, 0.1)) ** 2
             Hm = np.array([[1, 0, 0, 0], [0, 1, 0, 0]], float)
@@ -122,6 +136,7 @@ class BallFilter:
             self.last_seen = t
             self.state = "tracking"
             self.history.append((t, float(self.x[0]), float(self.x[1])))
+            self._obs.append((t, obs.x, obs.y))
             self._features(t)
 
     def _features(self, t: float) -> None:
@@ -160,8 +175,42 @@ class BallFilter:
                     self._turn_hist.clear()
             self._prev_angle = ang
 
-    def state_at(self, t: float) -> BallState:
-        """Extrapolated state for rendering at time t (render clock = capture clock)."""
+    def predict(self, t: float) -> tuple[float, float, float, float]:
+        """Position and velocity at time t (capture clock), up to MAX_LEAD_S past the last observation."""
+        with self._lock:
+            return self._ahead(t)
+
+    def _ahead(self, t: float) -> tuple[float, float, float, float]:
+        if self.t is None:
+            return 0.5, 0.5, 0.0, 0.0
+        if self.state == "lost":
+            return float(self.x[0]), float(self.x[1]), 0.0, 0.0
+        obs = self._obs
+        if len(obs) >= 5 and obs[-1][0] - obs[0][0] >= 0.12:
+            t_last = obs[-1][0]
+            if self._fit is None or self._fit[0] != t_last:
+                a = np.array([o for o in obs if o[0] >= t_last - PREDICT_WINDOW_S])
+                if len(a) >= 5 and a[-1, 0] - a[0, 0] >= 0.12:
+                    tt = a[:, 0] - t_last
+                    cx, cy = np.polyfit(tt, a[:, 1], 2), np.polyfit(tt, a[:, 2], 2)
+                    # a few noisy points can bend the curve wildly: bound the acceleration
+                    for c in (cx, cy):
+                        c[0] = float(np.clip(c[0], -MAX_ACCEL / 2, MAX_ACCEL / 2))
+                    self._fit = (t_last, cx, cy)
+                else:
+                    self._fit = (t_last, None, None)
+            _, cx, cy = self._fit
+            if cx is not None:
+                h = min(t - t_last, MAX_LEAD_S)
+                return (float(np.polyval(cx, h)), float(np.polyval(cy, h)),
+                        float(2 * cx[0] * h + cx[1]), float(2 * cy[0] * h + cy[1]))
+        dt = min(max(t - self.t, 0.0), MAX_LEAD_S)
+        return (float(self.x[0] + self.x[2] * dt), float(self.x[1] + self.x[3] * dt),
+                float(self.x[2]), float(self.x[3]))
+
+    def state_at(self, t: float, lead: float = 0.0) -> BallState:
+        """Extrapolated state for rendering at time t (render clock = capture clock). With a lead,
+        x, y and the velocity are predicted for t + lead; x_now, y_now stay at t."""
         with self._lock:
             events, self._events = self._events, []
             if self.t is None:
@@ -169,13 +218,16 @@ class BallFilter:
             dt = min(max(t - self.t, 0.0), MAX_EXTRAPOLATE_S)
             x = self.x[0] + self.x[2] * dt
             y = self.x[1] + self.x[3] * dt
+            x_now, y_now, vx, vy = x, y, self.x[2], self.x[3]
+            if lead > 0:
+                x, y, vx, vy = self._ahead(t + lead)
             if self.state == "tracking":
                 vis = 1.0
             elif self.state == "coasting":
                 vis = max(0.0, 1.0 - (t - self.last_seen) / COAST_S)
             else:
                 vis = 0.0
-            return BallState(x=float(x), y=float(y), vx=float(self.x[2]), vy=float(self.x[3]), r=float(self.radius),
+            return BallState(x=float(x), y=float(y), vx=float(vx), vy=float(vy), r=float(self.radius),
                              visible=vis, state=self.state, speed=self.speed, accel=self.accel,
                              angle=float(math.atan2(self.x[3], self.x[2])), curvature=self.curvature, t=t,
-                             events=events)
+                             events=events, x_now=float(x_now), y_now=float(y_now))

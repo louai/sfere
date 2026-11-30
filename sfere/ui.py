@@ -5,10 +5,13 @@ down, and has buttons for everything the keyboard shortcuts do.
 """
 from __future__ import annotations
 
+import colorsys
 import re
 import subprocess
 import time
 from pathlib import Path
+
+import numpy as np
 
 from .audio.sources import DEFAULT_MONITOR, FileSource, list_sources
 from .camera import camera_controls_from_settings
@@ -18,7 +21,7 @@ from .render.post import DEFAULT_POST
 from .scenes import BIND_SOURCES, Missing
 from .touch import touch_mode, wants_xwayland
 
-TABS = ["Camera", "Audio", "Music", "Scenes", "Output", "Debug", "Help"]
+TABS = ["Camera", "Projection", "Audio", "Music", "Scenes", "Output", "Debug", "Help"]
 GUIDE = Path(__file__).resolve().parents[1] / "docs" / "guide.md"
 ACCENT = (0.35, 0.25, 0.7, 1)
 RECORDING = (0.75, 0.15, 0.15, 1)
@@ -60,6 +63,13 @@ class Panels:
         self.renaming = None          # the new name being typed, while renaming a scene
         self.rename_msg = ""
         self.drag_button = 0
+        self.proj_msg = ""            # Projection tab: a problem starting the setup
+        self.proj_drag = None         # (view, corner) being dragged
+        self.proj_press = None        # (view, x, y) where a press in a view started
+        self.mask_drawing = False
+        self.proj_guides = True       # show the guides on the projection while this tab is open
+        self.big_steps = False
+        self.scroll_request = None    # scroll the tab to this (agent screenshots of a long tab)
 
     # ---------------------------------------------------------------- style and touch
     def _apply_style(self):
@@ -202,6 +212,7 @@ class Panels:
         for msg in app.scenes.messages[-4:]:
             im.text_colored((1, 0.7, 0.3, 1), msg[:110])
         im.end_group()
+        app.projection.guides = False       # the Projection tab turns them on while it's open
         if im.begin_tab_bar("tabs"):
             force, left = self._force or (None, 0)
             for name in TABS:
@@ -211,6 +222,9 @@ class Panels:
                     self.current_tab = name
                     im.begin_child("##body")    # only the tab's contents scroll
                     getattr(self, f"tab_{name.lower()}")()
+                    if self.scroll_request is not None:
+                        im.set_scroll_y(min(float(self.scroll_request), im.get_scroll_max_y()))
+                        self.scroll_request = None
                     self._touch_scroll("body")
                     im.end_child()
                     im.end_tab_item()
@@ -303,6 +317,20 @@ class Panels:
                 if ch:
                     cam[key] = v
                     eng.controls.set({label: v})
+            lo, hi = self.ranges.get("focus_absolute", (0, 250))
+            cur = cam.get("focus")
+            ch, on = im.checkbox("Fixed focus", cur is not None)
+            if im.is_item_hovered():
+                im.set_tooltip("Off: wherever autofocus was when sfere started. 0 is far (a wall several meters away).")
+            if ch:
+                cam["focus"] = (eng.controls.get(["focus_absolute"]).get("focus_absolute", 0) if on else None)
+                if on:
+                    eng.controls.set({"focus_automatic_continuous": 0, "focus_absolute": cam["focus"]})
+            if cam.get("focus") is not None:
+                ch, v = self._slider("Focus (0 far, 250 near)", int(cam["focus"]), int(lo), int(hi))
+                if ch:
+                    cam["focus"] = v
+                    eng.controls.set({"focus_automatic_continuous": 0, "focus_absolute": v})
             if im.button("Apply dark-stage preset"):
                 eng.controls.set(camera_controls_from_settings(cam))
 
@@ -341,6 +369,346 @@ class Panels:
 
     def _play_video(self, v):
         self.app.engine.set_source(str(v.path), str(v.audio) if v.audio else None)
+
+    # ---------------------------------------------------------------- projection
+    def tab_projection(self):
+        """Front projection: the automatic setup, the picture on the wall (corner pin, masks), the
+        dark disc over the ball, and keeping the ball's color out of the projection."""
+        im, app = self.imgui, self.app
+        proj, cfg = app.projection, app.projection.cfg
+        proj.guides = self.proj_guides
+        im.separator_text("Automatic setup")
+        self._hint("The webcam on the projector must see the whole projection. The setup shows black, white, "
+                   "markers and colors on the projector for ten to fifteen seconds: it finds where each projector "
+                   "pixel lands, the delay from projector to camera, and which projected colors the camera "
+                   "could take for the ball.")
+        c = proj.calibrator
+        if c is not None and c.state == "running":
+            im.progress_bar(float(c.progress), (min(self.px(420), im.get_content_region_avail().x), 0), c.message)
+            im.same_line()
+            if im.button("Cancel##setup"):
+                proj.cancel()
+        elif app._setup_at is not None:
+            im.text_disabled(f"Going fullscreen on {app.fullscreen_monitor or 'the projector'}…")
+        else:
+            if im.button("Run the automatic setup"):
+                self.proj_msg = app.start_projection_setup()
+            if proj.calibrated:
+                im.same_line()
+                if im.button("Forget the setup"):
+                    im.open_popup("Forget the setup?")
+            _, proj.cfg["steady_exposure"] = im.checkbox("Steady the projector's colors for the camera",
+                                                         bool(proj.cfg.get("steady_exposure", True)))
+            if im.is_item_hovered():
+                im.set_tooltip("A DLP projector shows red, green and blue one after another. With a short exposure the\n"
+                               "camera sees projected light as colored stripes, some of which look like the ball. The\n"
+                               "setup then lengthens the exposure to whole turns of the color wheel (lowering the gain\n"
+                               "to match) and reads the ball's color again.")
+        for line, warn in ((proj.summary(), not proj.calibrated and bool(proj.load_error)),
+                           (proj.last_result, proj.last_failed), (self.proj_msg, True)):
+            if not line:
+                continue
+            if warn:
+                im.push_style_color(im.Col_.text, (1, 0.6, 0.3, 1))
+            im.text_wrapped(line)
+            if warn:
+                im.pop_style_color()
+        if im.begin_popup_modal("Forget the setup?", None, im.WindowFlags_.always_auto_resize)[0]:
+            im.text("Forget the measured mapping, delay and colors? The corners and masks stay.")
+            if im.button("Forget"):
+                proj.forget()
+                im.close_current_popup()
+            im.same_line()
+            if im.button("Keep it"):
+                im.close_current_popup()
+            im.end_popup()
+        ch, on = im.checkbox("Projection mapping", proj.on)
+        if ch:
+            cfg["enabled"] = on
+        im.same_line()
+        im.text_disabled("the picture through the corners and masks" + (
+            "; the camera places the ball" if proj.calibrated else "; run the setup so the visuals land on the ball"))
+        ch, on = im.checkbox("Test card", proj.test == "card")
+        if ch:
+            proj.test = "card" if on else None
+        im.same_line()
+        ch, on = im.checkbox("White", proj.test == "white")
+        if ch:
+            proj.test = "white" if on else None
+        if im.is_item_hovered():
+            im.set_tooltip("Light the wall white instead of the scene: the ball's disc and the masks show dark,\n"
+                           "so you can see whether any light falls on the ball")
+        im.same_line()
+        _, self.proj_guides = im.checkbox("Show the guides on the projection", self.proj_guides)
+        if im.is_item_hovered():
+            im.set_tooltip("The picture's outline, its numbered corners, the masks and the ball's disc,\n"
+                           "on the wall while this tab is open")
+        self._proj_views()
+        self._proj_picture()
+        self._proj_ball()
+        self._proj_colors()
+
+    def _proj_views(self):
+        """The projector's picture and the camera's view side by side: drag a numbered corner in
+        either; while drawing a mask, click to add its points."""
+        im, app = self.imgui, self.app
+        proj = app.projection
+        avail = im.get_content_region_avail().x
+        both = proj.calibrated and app.engine.preview is not None
+        side_by_side = both and avail > 700 * self.dpi
+        w = min(520 * self.dpi, (avail - im.get_style().item_spacing.x) / 2 if side_by_side else avail)
+        tex = app._proj_preview
+        if tex is not None:
+            im.begin_group()
+            im.text_disabled("The projector's picture")
+            self._proj_view("proj", app.preview_id(tex.tex), tex.size[0] / tex.size[1], w, lambda x, y: (x, y),
+                            lambda pts: pts, uv=((0, 1), (1, 0)))
+            im.end_group()
+        if both:
+            if tex is not None and side_by_side:
+                im.same_line()
+            m, mirror = proj.mapping, app.engine.mirror
+
+            def to_proj(x, y):
+                return tuple(m.cam_to_proj([[1 - x if mirror else x, y]])[0])
+
+            def from_proj(pts):
+                c = m.proj_to_cam(np.asarray(pts, np.float64).reshape(-1, 2))
+                if mirror:
+                    c[:, 0] = 1 - c[:, 0]
+                return c
+            im.begin_group()
+            im.text_disabled("What the camera sees")
+            self._proj_view("cam", app.cam_tex_id, 16 / 9, w, to_proj, from_proj, camera=True)
+            im.end_group()
+
+    def _proj_view(self, name, tex_id, aspect, w, to_proj, from_proj, uv=((0, 0), (1, 1)), camera=False):
+        im, app = self.imgui, self.app
+        proj = app.projection
+        h = w / aspect
+        p0 = im.get_cursor_screen_pos()
+        im.invisible_button(f"##view{name}", (w, h))
+        activated, active, released = im.is_item_activated(), im.is_item_active(), im.is_item_deactivated()
+        dl = im.get_window_draw_list()
+        dl.add_image(im.ImTextureRef(tex_id), p0, im.ImVec2(p0.x + w, p0.y + h), im.ImVec2(*uv[0]), im.ImVec2(*uv[1]))
+        mp = im.get_mouse_pos()
+        nx, ny = min(max((mp.x - p0.x) / w, 0.0), 1.0), min(max((mp.y - p0.y) / h, 0.0), 1.0)
+
+        def scr(pts):
+            v = from_proj(pts)
+            return [im.ImVec2(p0.x + float(x) * w, p0.y + float(y) * h) for x, y in v]
+
+        def edges(poly, n=10):
+            poly = np.asarray(poly, np.float64)
+            t = np.linspace(0, 1, n, endpoint=False)[:, None]
+            return np.concatenate([a + (b - a) * t for a, b in zip(poly, np.roll(poly, -1, 0))])
+        corners = proj.corners
+        handles = scr(corners)
+        if camera:      # the camera view draws its own guides (the projector's preview has them baked in)
+            white, orange, yellow = (im.get_color_u32((1, 1, 1, 0.9)), im.get_color_u32((1, 0.55, 0.15, 1)),
+                                     im.get_color_u32((1, 0.85, 0.2, 1)))
+            closed = im.ImDrawFlags_.closed
+            frame = proj.mapping.frame_in_camera()
+            if app.engine.mirror:
+                frame[:, 0] = 1 - frame[:, 0]
+            dl.add_polyline([im.ImVec2(p0.x + x * w, p0.y + y * h) for x, y in frame],
+                            im.get_color_u32((0.6, 0.6, 1, 0.8)), 1.0, closed)
+            dl.add_polyline(scr(edges(corners)), white, 1.5, closed)
+            for poly in proj.cfg.get("masks") or []:
+                dl.add_polyline(scr(edges(poly)), orange, 1.5, closed)
+            for i, q in enumerate(handles):
+                dl.add_circle(q, self.px(7), yellow if i == proj.selected else white, 0, 2.0)
+                dl.add_text(im.ImVec2(q.x + self.px(6), q.y + self.px(2)), white, str(i + 1))
+            if proj.last_mask is not None:
+                a, b, r = proj.last_mask
+                ca = scr([a])[0]
+                cam_px = proj.mapping.px_scale(proj.mapping.proj_to_cam([a])[0])
+                rad = r * proj.mapping.proj_size[0] / max(cam_px, 1e-6) / proj.mapping.cam_size[0] * w
+                dl.add_circle(ca, max(2.0, rad), im.get_color_u32((1, 0.3, 0.9, 1)), 0, 1.5)
+            if proj.draft:
+                pts = scr(proj.draft)
+                dl.add_polyline(pts, orange, 1.5, 0)
+                for q in pts:
+                    dl.add_circle_filled(q, self.px(3), orange)
+        # a press on a corner drags it; with "Draw a mask" on, a click adds a point
+        if activated:
+            self.proj_press = (name, nx, ny)
+            self._gesture = "control"
+            if not self.mask_drawing:
+                d = [np.hypot(q.x - mp.x, q.y - mp.y) for q in handles]
+                i = int(np.argmin(d))
+                if d[i] < self.px(16):
+                    self.proj_drag = (name, i)
+                    proj.selected = i
+        if active and self.proj_drag and self.proj_drag[0] == name:
+            proj.set_corner(self.proj_drag[1], to_proj(nx, ny))
+        if released:
+            press = self.proj_press
+            if self.mask_drawing and press and press[0] == name and np.hypot((nx - press[1]) * w, (ny - press[2]) * h) < 6:
+                proj.draft = proj.draft + [list(to_proj(nx, ny))]
+            self.proj_drag = self.proj_press = None
+
+    def _arrows(self, tag: str):
+        """Four arrow buttons in a row: returns (dx, dy) of the one pressed, in steps."""
+        im = self.imgui
+        out = (0, 0)
+        for k, (d, v) in enumerate(((im.Dir_.left, (-1, 0)), (im.Dir_.up, (0, -1)), (im.Dir_.down, (0, 1)),
+                                    (im.Dir_.right, (1, 0)))):
+            if k:
+                im.same_line()
+            if im.arrow_button(f"##{tag}{k}", d):
+                out = v
+        return out
+
+    def _proj_picture(self):
+        im, app = self.imgui, self.app
+        proj = app.projection
+        fw, fh = app.glfw.get_framebuffer_size(app.out_win)
+        step = (10 if self.big_steps else 1) / max(fw, 1), (10 if self.big_steps else 1) / max(fh, 1)
+        im.separator_text("Picture on the wall")
+        self._hint("Drag the numbered corners in either view to fit the picture to the wall. To nudge a "
+                   "corner, pick it and use the arrows.")
+        for i in range(4):
+            if i:
+                im.same_line()
+            if im.radio_button(f"Corner {i + 1}", proj.selected == i):
+                proj.selected = i
+        im.same_line()
+        dx, dy = self._arrows("corner")
+        if (dx or dy) and proj.selected is not None:
+            c = proj.corners[proj.selected]
+            proj.set_corner(proj.selected, (c[0] + dx * step[0], c[1] + dy * step[1]))
+        im.same_line()
+        _, self.big_steps = im.checkbox("10 px steps", self.big_steps)
+        im.same_line()
+        if im.button("Reset the corners"):
+            proj.reset_corners()
+        im.separator_text("Masks")
+        masks = proj.cfg.get("masks") or []
+        if self.mask_drawing:
+            im.text(f"Click in either view to add points ({len(proj.draft)} so far).")
+            im.begin_disabled(len(proj.draft) < 3)
+            if im.button("Finish the mask"):
+                proj.add_mask(proj.draft)
+                proj.draft, self.mask_drawing = [], False
+            im.end_disabled()
+            im.same_line()
+            im.begin_disabled(not proj.draft)
+            if im.button("Undo point"):
+                proj.draft = proj.draft[:-1]
+            im.end_disabled()
+            im.same_line()
+            if im.button("Cancel##mask"):
+                proj.draft, self.mask_drawing = [], False
+        elif im.button("Draw a mask"):
+            self.mask_drawing, proj.draft = True, []
+        if im.is_item_hovered() and not self.mask_drawing:
+            im.set_tooltip("No light inside a mask: a doorway, furniture, a screen, the audience")
+        for i, m in enumerate(masks):
+            im.text(f"Mask {i + 1}: {len(m)} points")
+            im.same_line()
+            if im.small_button(f"Delete##mask{i}"):
+                proj.remove_mask(i)
+        if len(masks) > 1 and im.button("Delete all masks"):
+            proj.cfg["masks"] = []
+
+    def _proj_ball(self):
+        im, app = self.imgui, self.app
+        proj, cfg = app.projection, app.projection.cfg
+        im.separator_text("The ball")
+        if not proj.calibrated:
+            im.text_disabled("Run the automatic setup: the disc and the visuals follow the ball through it.")
+        _, cfg["ball_mask"] = im.checkbox("Keep the projector's light off the ball", bool(cfg.get("ball_mask", True)))
+        if im.is_item_hovered():
+            im.set_tooltip("A dark disc follows the ball. Lit by the projector, the ball's own color washes out\n"
+                           "and the camera loses it.")
+        _, cfg["mask_size"] = self._slider("Disc size (ball radii)", float(cfg.get("mask_size", 2.0)), 1.0, 4.0, "%.2f")
+        ch, v = self._slider("Extra margin (% of the width)", float(cfg.get("mask_margin", 0.006)) * 100, 0.0, 3.0, "%.2f")
+        if ch:
+            cfg["mask_margin"] = v / 100
+        ch, v = self._slider("Soft edge (% of the width)", float(cfg.get("mask_feather", 0.006)) * 100, 0.0, 3.0, "%.2f")
+        if ch:
+            cfg["mask_feather"] = v / 100
+        measured = proj.calib.get("latency_s") if proj.calib else None
+        im.text(f"Delay from camera to wall: {proj.latency * 1000:.0f} ms"
+                + (f" (measured {measured * 1000:.0f})" if measured is not None else " (not measured yet)"))
+        ch, v = self._slider("Adjust the delay (ms)", float(cfg.get("latency_adjust_ms", 0.0)), -150.0, 150.0, "%.0f")
+        if ch:
+            cfg["latency_adjust_ms"] = round(v)
+        if im.is_item_hovered():
+            im.set_tooltip("If the disc trails behind a moving ball, add delay; if it runs ahead, take some off.")
+        _, cfg["mask_spread_ms"] = self._slider("Stretch along the motion (ms)", float(cfg.get("mask_spread_ms", 40.0)),
+                                                0.0, 120.0, "%.0f")
+        fw, fh = app.glfw.get_framebuffer_size(app.out_win)
+        off = proj.offset
+        im.text(f"Disc offset: {off[0] * fw:+.0f}, {off[1] * fh:+.0f} px")
+        im.same_line()
+        dx, dy = self._arrows("offset")
+        if dx or dy:
+            k = 10 if self.big_steps else 2
+            cfg["mask_offset"] = [round(float(off[0] + dx * k / max(fw, 1)), 5), round(float(off[1] + dy * k / max(fh, 1)), 5)]
+        im.same_line()
+        if im.button("Reset##offset"):
+            cfg["mask_offset"] = [0.0, 0.0]
+        self._hint("The camera sits a little above the projector's lens, so it sees the ball from a slightly "
+                   "different angle. Hold the ball still where you perform and nudge the disc until no light "
+                   "falls on it; the guides show its outline.")
+        _, cfg["lead_visuals"] = im.checkbox("Draw the visuals where the ball will be", bool(cfg.get("lead_visuals", True)))
+        if im.is_item_hovered():
+            im.set_tooltip("The picture reaches the wall a delay after the camera saw the ball:\n"
+                           "the visuals are drawn ahead by that delay, so they don't trail behind it.")
+        _, cfg["dim_when_lost"] = im.checkbox("Dim the projection while the ball is lost",
+                                              bool(cfg.get("dim_when_lost", True)))
+        if im.is_item_hovered():
+            im.set_tooltip("Lit by the projector, the ball is hard to see. Dimming lets the camera find it again.")
+        if cfg.get("dim_when_lost", True):
+            ch, v = self._slider("Dim to (%)", float(cfg.get("lost_level", 0.15)) * 100, 0.0, 60.0, "%.0f")
+            if ch:
+                cfg["lost_level"] = v / 100
+
+    def _proj_colors(self):
+        im, app = self.imgui, self.app
+        proj, cfg = app.projection, app.projection.cfg
+        tcfg = app.engine.tracker.config
+        im.separator_text("The ball's color")
+        _, cfg["avoid_colors"] = im.checkbox("Keep colors the camera could take for the ball out of the projection",
+                                             bool(cfg.get("avoid_colors", True)))
+        _, cfg["avoid_margin"] = self._slider("Margin (degrees of hue)", float(cfg.get("avoid_margin", 10.0)), 0.0, 40.0, "%.0f")
+        bands = proj.bands(tcfg)
+        # the hue circle, with the hues the projection won't use crossed out
+        w, h = min(self.px(520), im.get_content_region_avail().x), self.px(18)
+        p0 = im.get_cursor_screen_pos()
+        dl = im.get_window_draw_list()
+        n = 72
+        for i in range(n):
+            r, g, b = colorsys.hsv_to_rgb(i / n, 1, 1)
+            dl.add_rect_filled(im.ImVec2(p0.x + w * i / n, p0.y), im.ImVec2(p0.x + w * (i + 1) / n + 1, p0.y + h),
+                               im.get_color_u32((r, g, b, 1)))
+        dark = im.get_color_u32((0, 0, 0, 0.8))
+        for band in bands:
+            for k in (-1, 0, 1):
+                lo, hi = band.center - band.half + k, band.center + band.half + k
+                lo, hi = max(lo, 0.0), min(hi, 1.0)
+                if hi > lo:
+                    dl.add_rect_filled(im.ImVec2(p0.x + w * lo, p0.y), im.ImVec2(p0.x + w * hi, p0.y + h), dark)
+                    dl.add_line(im.ImVec2(p0.x + w * lo, p0.y), im.ImVec2(p0.x + w * hi, p0.y + h),
+                                im.get_color_u32((1, 1, 1, 0.9)), 1.5)
+        im.dummy((w, h))
+        if not proj.on:
+            im.text_disabled("Turn on projection mapping to use this.")
+        elif not bands:
+            im.text_disabled("No projected color looks like the ball to the camera." if proj.colors else "")
+        else:
+            spans = ", ".join(f"{b.degrees()[0]:.0f}–{b.degrees()[1]:.0f}°" for b in bands)
+            im.text_wrapped(f"Crossed out: hues the projection won't use ({spans}). Palettes move to the nearest "
+                            "allowed hue, and anything else in those hues is shifted on its way to the projector.")
+            if not proj.colors:
+                im.text_disabled("Guessed from the ball's hue: the setup measures how the camera sees projected colors.")
+        if proj.colors is not None:
+            wd = proj.colors.white_danger(tcfg, float(cfg.get("avoid_margin", 10.0)))
+            if wd > 0.02:
+                im.text_colored((1, 0.6, 0.3, 1), f"{wd:.0%} of projected white looks like the ball to the camera: "
+                                "lower the camera's exposure, or calibrate the ball again with the projector on.")
 
     # ---------------------------------------------------------------- music
     def tab_music(self):

@@ -91,6 +91,8 @@ def camera_controls_from_settings(cam: dict) -> dict[str, int]:
         v["white_balance_automatic"] = 0
     if cam.get("lock_focus", True):
         v["focus_automatic_continuous"] = 0
+        if cam.get("focus") is not None:
+            v["focus_absolute"] = cam["focus"]
     return v
 
 

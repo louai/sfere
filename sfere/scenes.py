@@ -336,7 +336,8 @@ class Scene:
         i = int(i) if i.isdigit() else len(self.layers)
         return (self.layers[i].values, p) if i < len(self.layers) else (None, None)
 
-    def render(self, t: float, dt: float, sball: ScreenBall, audio, events: set, blackout: float, flip) -> moderngl.Texture:
+    def render(self, t: float, dt: float, sball: ScreenBall, audio, events: set, blackout: float, flip,
+               palette_filter=None) -> moderngl.Texture:
         pl = self.pipeline
         for b in self.bindings:
             d, k = self._resolve(b.target)
@@ -347,8 +348,9 @@ class Scene:
             for k, p in e.params.items():
                 if p.kind == "point" and f"{i}:{k}" not in bound:
                     e.values[k] = (sball.u, sball.v)
+        palette = palette_filter(self.palette) if palette_filter else self.palette
         f = Frame(t=t, dt=dt, aspect=pl.aspect, size=pl.size, ball=sball, audio=audio, events=events,
-                  palette=self.palette, pipeline=pl, gl=self.gl)
+                  palette=palette, pipeline=pl, gl=self.gl)
         live = [e for e in self.layers if e.enabled]
         for e in live:
             e.update(f)
@@ -398,6 +400,10 @@ class SceneManager:
         self.aspect_mode = "fit"
         self.cam_aspect = 16 / 9
         self.flip = (1.0, 1.0)
+        # front projection (sfere/projection): the ball placed through the calibration instead of
+        # the aspect fit, and palettes kept clear of the ball's color
+        self.ball_mapper = None        # (BallState, aspect, flip) -> ScreenBall
+        self.palette_filter = None     # palette -> palette
         self.messages: list[str] = []
         self._last_reload = 0.0
         self.last_frame_ms = 0.0
@@ -543,12 +549,16 @@ class SceneManager:
             self.messages = self.messages[-20:]
         self.blackout += (self.blackout_target - self.blackout) * min(1.0, dt * 3.0)
         aspect = self.size[0] / self.size[1]
-        sball = map_ball(ball, aspect, self.cam_aspect, self.aspect_mode)
+        if self.ball_mapper is not None:
+            sball = self.ball_mapper(ball, aspect, self.flip)
+        else:
+            sball = map_ball(ball, aspect, self.cam_aspect, self.aspect_mode)
         events = set(ball.events) | set(audio.events)
-        out = self.current.render(t, dt, sball, audio, events, self.blackout, self.flip)
+        pf = self.palette_filter
+        out = self.current.render(t, dt, sball, audio, events, self.blackout, self.flip, pf)
         if self.previous is not None and self.fade < 1.0:
             self.fade = min(1.0, self.fade + dt / self.fade_time)
-            old = self.previous.render(t, dt, sball, audio, events, self.blackout, self.flip)
+            old = self.previous.render(t, dt, sball, audio, events, self.blackout, self.flip, pf)
             self.mix_target.use()
             self.gl.ctx.viewport = (0, 0, *self.size)
             self.gl.ctx.disable(moderngl.BLEND)

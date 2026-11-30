@@ -4,6 +4,7 @@ from __future__ import annotations
 import threading
 import time
 
+import cv2
 import numpy as np
 
 from .audio.sources import AudioEngine, DEFAULT_MONITOR
@@ -25,8 +26,10 @@ class Engine:
         self.last_full_frame = None
         self.recording = None          # a Recording that wants camera frames, or None
         self.motion = None             # MotionTempo fed with the ball's velocity, if set
+        self.frame_hook = None         # also gets every frame (projection setup), on the camera thread
         self._lock = threading.Lock()
         self.controls = None
+        self._reapply_at = None            # frame count at which to set the camera controls again
         self.video = video                 # the file playing instead of the webcam, or None
         self.audio_file = audio_file
         self.play_audio = play_audio
@@ -45,6 +48,9 @@ class Engine:
         if video is None and self.controls is None:
             self.controls = V4L2Controls(cam["device"])
             self.controls.set(camera_controls_from_settings(cam))
+        # The C920 picks its own exposure when the stream starts, whatever was set before it:
+        # set the controls again once frames arrive.
+        self._reapply_at = 3 if video is None else None
         self.capture = CaptureThread(video or cam["device"], self._on_frame, cam["width"], cam["height"], cam["fps"])
         self.capture.on_loop = self._on_loop
         self.capture.start()
@@ -83,27 +89,59 @@ class Engine:
             self.filter = BallFilter()
 
     def _on_frame(self, frame: np.ndarray, t: float):
+        if self._reapply_at is not None and self.capture.frame_count >= self._reapply_at and self.controls:
+            self._reapply_at = None
+            values = camera_controls_from_settings(self.settings["camera"])
+            threading.Thread(target=self.controls.set, args=(values,), name="camera:controls", daemon=True).start()
         with self._lock:
             filt = self.filter
-        obs = self.tracker.process(frame, t, filt.prediction(), filt.gate())
+        predicted = filt.prediction()
+        if predicted is not None and self.tracker.projection:
+            predicted = filt.predict(t)[:2]      # where the ball is in this frame, not at the last one
+        obs = self.tracker.process(frame, t, predicted, filt.gate())
         filt.update(obs, t)
         if self.motion is not None:    # the movement's tempo (DJ set)
             self.motion.feed(t, float(filt.x[2]), float(filt.x[3]), 1.0 if obs is not None else 0.0)
         self.preview = self.tracker.small
         self.preview_mask = self.tracker.mask
         self.last_full_frame = frame
+        hook = self.frame_hook
+        if hook is not None:
+            hook(frame, t)
         rec = self.recording
         if rec is not None:            # as the Camera tab shows it, so a replay looks the same
             rec.push_camera(frame[:, ::-1] if self.mirror else frame)
 
-    def ball(self, t: float | None = None) -> BallState:
+    def ball(self, t: float | None = None, raw: bool = False, lead: float = 0.0) -> BallState:
+        """The ball for rendering at t, mirrored like the camera view unless raw (camera
+        coordinates, for projection). With a lead, predicted that far ahead (BallFilter.state_at)."""
         with self._lock:
             filt = self.filter
-        st = filt.state_at(time.monotonic() if t is None else t)
-        if self.mirror:
-            st.x = 1.0 - st.x
+        st = filt.state_at(time.monotonic() if t is None else t, lead)
+        if self.mirror and not raw:
+            st.x, st.x_now = 1.0 - st.x, 1.0 - st.x_now
             st.vx = -st.vx
         return st
+
+    def predict(self, t: float) -> tuple[float, float]:
+        """Where the ball will be at t, in camera coordinates (not mirrored)."""
+        with self._lock:
+            filt = self.filter
+        x, y, _, _ = filt.predict(t)
+        return x, y
+
+    def tracked_spot(self):
+        """The frame the tracker read last (downscaled) and where the ball was in it, from the
+        tracker's own mask, so a moving ball is sampled where it really was; None if not tracking."""
+        small, mask = self.tracker.small, self.tracker.mask
+        if self.filter.state != "tracking" or small is None or mask is None or mask.shape != small.shape[:2]:
+            return None
+        n, _, stats, cents = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8))
+        if n < 2:
+            return None
+        i = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        h, w = mask.shape
+        return small.copy(), (cents[i][0] + 0.5) / w, (cents[i][1] + 0.5) / h
 
     def calibrate_at(self, x: float, y: float) -> dict:
         """Click-to-calibrate in preview coordinates (as displayed, i.e. mirrored if mirroring)."""

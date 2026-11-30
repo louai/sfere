@@ -7,6 +7,10 @@ Two profiles:
           scored blobs, white-only blobs accepted only near the prediction.
 All coordinates are normalized: x, y in 0..1 of the camera frame (y down),
 radius as a fraction of the frame width.
+
+Under front projection (projection = True) the wall is lit by the visuals, which would make
+"auto" pick the lit-room profile; the ball glows against them without a white core, so the
+dark profile stays, and the piece nearest the predicted position wins over the biggest.
 """
 from __future__ import annotations
 
@@ -54,17 +58,20 @@ class Tracker:
         self.active_profile = "dark" if self.config.profile != "lit" else "lit"
         self._lit_fraction = 0.0
         self.last_ms = 0.0
+        self.small = None
         self.mask = np.zeros((H, W), np.uint8)
         self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         self._exclusion_mask = None
         self._exclusion_key = None
+        self.projection = False
+        self._last_r = 0.0           # the last ball's radius in tracker pixels
 
     # -- helpers -----------------------------------------------------------------
-    def _color_mask(self, hsv: np.ndarray, min_s: float, min_v: float) -> np.ndarray:
+    def _color_mask(self, hsv: np.ndarray, min_s: float, min_v: float, tol_scale: float = 1.0) -> np.ndarray:
         """Pixels within the hue band (wrapping around red) and above the saturation/value floors."""
         c = self.config
         center = (c.hue % 360.0) / 2.0  # OpenCV hue is 0..179
-        tol = c.hue_tolerance / 2.0
+        tol = c.hue_tolerance * tol_scale / 2.0
         lo, hi = center - tol, center + tol
         s, v = int(min_s * 255), int(min_v * 255)
         ranges = []
@@ -105,6 +112,9 @@ class Tracker:
     def _choose_profile(self, hsv: np.ndarray) -> str:
         if self.config.profile in ("dark", "lit"):
             return self.config.profile
+        if self.projection:
+            self.active_profile = "dark"
+            return "dark"
         lit = float(np.count_nonzero(hsv[..., 2] > 40)) / hsv[..., 2].size
         self._lit_fraction += 0.1 * (lit - self._lit_fraction)
         # hysteresis around the "98% near-black" rule
@@ -124,15 +134,23 @@ class Tracker:
         self.small = small
         profile = self._choose_profile(hsv)
         if profile == "dark":
-            obs = self._dark(small, hsv, t)
+            obs = self._dark(small, hsv, t, predicted if self.projection else None, gate)
         else:
             obs = self._lit(small, hsv, t, predicted, gate)
         self.last_ms = (time.perf_counter() - t0) * 1000
         return obs
 
-    def _dark(self, small, hsv, t) -> Observation | None:
+    def _dark(self, small, hsv, t, predicted=None, gate: float = 1.0) -> Observation | None:
         c = self.config
         m8 = self._color_mask(hsv, c.min_saturation, c.min_value)
+        if predicted is not None:
+            # Front projection, while tracking: the dark disc keeps the projector off the ball, but the
+            # bright wall around it washes the ball out in the camera (glare, blurred edges). Close to
+            # where the ball should be, a paler and dimmer ball still counts.
+            near = np.zeros_like(m8)
+            reach = max(4, int(round(2.5 * max(self._last_r, 2.0))))
+            cv2.circle(near, (int(predicted[0] * W), int(predicted[1] * H)), reach, 255, -1)
+            m8 |= self._color_mask(hsv, c.min_saturation * 0.6, c.min_value * 0.6, 1.6) & near
         ex = self._exclusion()
         if ex is not None:
             m8[~ex] = 0
@@ -148,6 +166,14 @@ class Tracker:
             return None
         areas = stats[1:, cv2.CC_STAT_AREA]
         best = 1 + int(np.argmax(areas))
+        if predicted is not None:
+            # something the projection lights up may be bigger than the ball: take the piece
+            # nearest where the ball should be, if one is close enough
+            reach = max(gate, 0.05)
+            d = np.hypot(cents[1:, 0] / W - predicted[0], (cents[1:, 1] - predicted[1] * H) / W)
+            if (d < reach).any():
+                score = np.where(d < reach, np.log1p(areas) - 4.0 * d / reach, -np.inf)
+                best = 1 + int(np.argmax(score))
         r_best = np.sqrt(areas[best - 1] / np.pi)
         keep = [best]
         for i in range(1, n):
@@ -157,6 +183,7 @@ class Tracker:
         ys, xs = np.nonzero(group)
         if len(xs) < 3:
             return None
+        self._last_r = float(np.sqrt(len(xs) / np.pi))
         return self._observation(xs, ys, t, conf=min(1.0, len(xs) / 30.0))
 
     def _lit(self, small, hsv, t, predicted, gate) -> Observation | None:
@@ -229,6 +256,8 @@ class Tracker:
         patch = patch[patch[:, 2] > 30]
         if len(patch) == 0:
             return {}
+        # a small or distant ball fills only part of the patch: read the ball, not its dim rim
+        patch = patch[patch[:, 2] >= 0.5 * patch[:, 2].max()]
         ang = patch[:, 0].astype(float) * 2 * np.pi / 180
         hue = float(np.degrees(np.arctan2(np.sin(ang).mean(), np.cos(ang).mean())) % 360)
         sat = float(np.percentile(patch[:, 1], 20)) / 255

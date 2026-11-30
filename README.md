@@ -20,6 +20,8 @@ Two windows open: the control window on the laptop's screen, and the output in a
 
 Click or tap the ball in the Camera tab to calibrate its color. Drag a box in the same view to exclude a reflection.
 
+**Front projection** (the projector lights a wall, you dance in front of it, the webcam sits on the projector): the Projection tab runs an automatic setup (ten to fifteen seconds of patterns on the projector) that maps the camera to the projector, measures the delay between them and how the camera sees projected colors, and steadies a DLP projector's colors for the camera. The visuals then land on the real ball, a dark disc keeps the projector's light off it, and colors the camera could take for the ball stay out of the projection. Four corners and masks fit the picture to the wall. See [the guide](docs/guide.md#front-projection-the-camera-on-the-projector).
+
 With a touch screen connected, the control window switches to large controls and finger scrolling, and sfere runs through XWayland so touches reach it (`--touch off` or the Output tab turns this off). Settings are saved in `~/.config/sfere/settings.toml`.
 
 | Key | Action |
@@ -40,7 +42,7 @@ With a touch screen connected, the control window switches to large controls and
 
 ## Agent control (MCP)
 
-`sfere mcp` is an MCP server that lets an AI agent drive the running sfere: read the status and scenes, switch and edit scenes, layers and bindings, take screenshots of the output, record, and run the virtual camera. Register it once with Claude Code:
+`sfere mcp` is an MCP server that lets an AI agent drive the running sfere: read the status and scenes, switch and edit scenes, layers and bindings, take screenshots of the output and the control window, look through the camera, calibrate the ball, run and adjust the projection setup, record, and run the virtual camera. Register it once with Claude Code:
 
 ```sh
 claude mcp add --scope user sfere -- ~/.local/bin/sfere mcp

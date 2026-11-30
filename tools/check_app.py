@@ -100,7 +100,7 @@ def main():
             drawn = rgb.max() > 0 or not app.last_ball.visible
             results.append(f"scene {name}: {'OK' if drawn else 'FAIL (black)'} {fps:.1f} fps, scene "
                            f"{app.scenes.last_frame_ms:.2f} ms, brightest {rgb.max()}, errors {app.scenes.current.errors}")
-        for tab in ("Camera", "Audio", "Scenes", "Output", "Debug", "Help"):
+        for tab in ("Camera", "Projection", "Audio", "Scenes", "Output", "Debug", "Help"):
             app.panels.show_tab(tab)
             run_for(app, 0.3)
             shot_control(app, out / f"control_{tab}.png")

@@ -40,7 +40,7 @@ The top of the control window is always visible:
 - **Scene**: a dropdown of every scene. Pick one to crossfade to it. The number in front is its key.
 - **Messages**: shader errors and other warnings, in orange.
 
-Below that, seven tabs hold the settings: Camera, Audio, Music, Scenes, Output, Debug and Help.
+Below that, eight tabs hold the settings: Camera, Projection, Audio, Music, Scenes, Output, Debug and Help.
 
 ## 1. Camera: calibrate the ball
 
@@ -238,6 +238,51 @@ There are two kinds of virtual camera, and sfere uses the best one it finds:
 
   With Secure Boot on, the install asks you to choose a password, and asks for it again on a blue screen at the next restart, to allow the new driver.
 
+## Front projection: the camera on the projector
+
+In this setup the projector lights a wall, you dance in front of it, and the webcam sits on top of the projector, seeing the whole projection. The projector's light falls on you and on the ball, and the camera sees the visuals on the wall. The **Projection** tab makes this work:
+
+- the visuals land on the real ball, wherever it is on the wall;
+- a dark disc follows the ball, so the projector never lights it. Lit by the projector, a glowing ball washes out and the camera loses it;
+- colors the camera could mistake for the ball are kept out of the projection;
+- the picture can be fitted to the wall with four corners, and masks keep light off things like a door or a table.
+
+### Setting up
+
+1. Put the webcam on the projector, pointing at the wall, so the Camera tab shows the whole projection with a little room around it. Keep the camera's lens near the projector's.
+2. In the Camera tab, turn on **Fixed focus** and set it so the wall is sharp (0 is far).
+3. Press **Black out** (B), hold the lit ball where you perform, and tap it in the Camera tab to calibrate its color. With the projector dark, the camera sees the ball's own light only.
+4. In the Projection tab, press **Run the automatic setup**. sfere goes fullscreen on the projector and shows black, white, black-and-white markers and color patches for ten to fifteen seconds. Keep the camera and projector still. People and the ball can stay in front of the wall: they only hide a few markers.
+5. When it's done, the tab says how many points it found, the error in projector pixels, and the delay from projector to camera. **Projection mapping** turns on.
+
+Run the setup again whenever the camera or the projector moves, the projector's resolution changes, or you change the camera's exposure: the colors are measured at the exposure you perform with.
+
+### The picture on the wall
+
+The tab shows two views: **the projector's picture**, exactly what goes to the projector, and **what the camera sees**, with the projection's outline drawn on it.
+
+- **Corners**: drag a numbered corner in either view to fit the picture to the wall, for example to square it up when the projector points up at the wall. To nudge one, pick it under **Corner 1** to **4** and use the arrows (one pixel at a time, or ten with **10 px steps**). **Reset the corners** fills the whole projection again.
+- **Masks**: press **Draw a mask** and click points in either view; **Finish the mask** closes it. No light goes inside a mask. Each mask can be deleted.
+- **Test card**: a grid, a circle and numbered corners instead of the scene, to check the corners on the wall.
+- **White**: plain white instead of the scene. The ball's disc and the masks show dark against it, so you can see at a glance whether any light falls on the ball.
+- **Show the guides on the projection**: while the Projection tab is open, the picture's outline, the corners, the masks and the ball's disc are drawn on the wall too.
+
+### The ball
+
+- **Keep the projector's light off the ball**: the dark disc. **Disc size** is in ball radii; **Extra margin** and **Soft edge** add to it.
+- **Delay**: the picture reaches the wall some time after the camera saw the ball (this projector and webcam take about 0.2 s). sfere places the disc, and the visuals, where the ball will be by then, from the curve of its recent path. If the disc trails behind a moving ball, raise **Adjust the delay**; if it runs ahead, lower it. **Stretch along the motion** lengthens the disc along the ball's path to cover small timing errors.
+- **Disc offset**: the camera sees the ball from a few centimeters above the projector's lens, so near the wall and far from it the disc can sit a little off. Hold the ball still where you perform, look at it, and nudge the disc with the arrows until no light falls on it.
+- **Draw the visuals where the ball will be**: on by default. Off, the visuals trail the ball by the delay.
+- **Dim the projection while the ball is lost**: a lit ball is hard to find, so when the camera loses the ball the projection dims until it finds it again.
+
+### The ball's color
+
+The camera doesn't see projected colors as they are sent: the projector's colors, the wall and the camera's white balance all shift them. The setup measures how the camera sees about two hundred projected colors, and sfere works out which of them the tracker could mistake for the ball. Those hues are crossed out on the hue bar in the tab. Scene palettes move to the nearest allowed hue, and anything else in those hues (shaders, blended colors) is shifted on its way to the projector. Calibrating the ball again updates the crossed-out hues at once.
+
+**Margin** widens the crossed-out hues. If the tab warns that projected white looks like the ball, lower the camera's exposure or calibrate the ball again.
+
+A DLP projector shows its colors one after another, on a spinning color wheel. With an exposure shorter than a turn of the wheel, the camera sees projected light as rainbow stripes, and some stripes of almost any color look like a green or cyan ball. With **Steady the projector's colors for the camera** on (the default), the setup notices the stripes and lengthens the camera's exposure to a whole number of turns of the wheel, lowering the gain to keep the brightness, then reads the ball's color again if it is in view. On this projector that took the exposure from 2.4 to 4.2 ms, narrowed the crossed-out hues from most of the circle to the greens, and kept the ball tracked in every scene. The setup's summary says when it changed the exposure.
+
 ## Using a touch screen
 
 sfere notices a connected touch screen and switches the control window to touch mode:
@@ -262,7 +307,7 @@ Text fields (the shader search, the file player) still need a keyboard. GNOME's 
 
 ## Letting an AI agent help
 
-sfere includes an MCP server, so an AI assistant such as Claude can work the control window for you: build a scene from a description, tune a layer, bind settings to the music, switch scenes, start a recording, or turn on the virtual camera. It can also take a screenshot of the output to check how a change looks.
+sfere includes an MCP server, so an AI assistant such as Claude can work the control window for you: build a scene from a description, tune a layer, bind settings to the music, switch scenes, start a recording, or turn on the virtual camera. It can also take a screenshot of the output to check how a change looks, look through the camera, and run and adjust the projection setup.
 
 Set it up once in Claude Code:
 
@@ -358,3 +403,6 @@ Check each shader's license before a paid performance. Most Shadertoy shaders ar
 - **A shader shows an error.** The message names the line. Fix the file and save it; sfere reloads it at once.
 - **An app doesn't list the sfere camera.** The PipeWire camera only shows in apps that support PipeWire cameras. Install v4l2loopback (see [Virtual camera](#virtual-camera)) for the others, then turn the virtual camera off and on again.
 - **A recording skips frames.** Choose a smaller **Output size** or a lower frame rate, or record only the output.
+- **The projection setup finds few markers.** Check the camera's focus, that the camera sees the whole projection, and that the output is fullscreen on the projector. Dim the room lights.
+- **The ball is lost whenever the projector lights it.** Turn on **Keep the projector's light off the ball**, and check the disc lands on the ball: nudge it with **Disc offset**, or raise **Disc size**.
+- **The disc lags behind the moving ball, or runs ahead.** Change **Adjust the delay** in the Projection tab.

@@ -38,9 +38,13 @@ TOOLS = [
     ("list_effects", "Effects that can be added as layers: built-in effects (with a one-line description) and "
      "Shadertoy/ISF shaders (keys like 'isf:vidvox/Bad TV'). Filters process the layers below them.",
      _obj({"query": {"type": "string", "description": "Part of the effect key."}}), "list_effects"),
-    ("screenshot", "Save what the output shows right now as a PNG and return its path (look at it to judge a change).",
+    ("screenshot", "Save what the output shows right now as a PNG and return its path (look at it to judge a change). "
+     "window 'control' saves the control window instead, on the given tab.",
      _obj({"path": {"type": "string", "description": "Where to save; default ~/.cache/sfere/output-<time>.png"},
-           "width": {"type": "integer", "default": 1280, "description": "Scale down to this width."}}),
+           "width": {"type": "integer", "default": 1280, "description": "Scale down to this width."},
+           "window": {"type": "string", "enum": ["output", "control"], "default": "output"},
+           "tab": {"type": "string", "description": "With window 'control': the tab to show (e.g. Projection)."},
+           "scroll": {"type": "number", "description": "With window 'control': scroll the tab down this far (pixels)."}}),
      "screenshot"),
     ("select_scene", "Switch the output to a scene, with the crossfade (or at once).",
      _obj({"scene": SCENE, "immediate": {"type": "boolean", "default": False}}, ["scene"]), "select_scene"),
@@ -121,6 +125,41 @@ TOOLS = [
      "exclude: [...], avoid: [words in titles that rule a track out], octaves: bool}. Without a key it's a new genre.",
      _obj({"genre": {"type": "object"}}, ["genre"]), "music_genre_save"),
     ("music_genre_delete", "Delete a genre by key.", _obj({"key": {"type": "string"}}, ["key"]), "music_genre_delete"),
+    ("camera_snapshot", "Save what the camera sees right now as a PNG and return its path (look at it). Drawn on top "
+     "(overlay, default on): the pixels the tracker takes for the ball (green), the ball, and with a projection "
+     "setup the projector's frame, the picture's corners, the masks and the dark disc over the ball (pink).",
+     _obj({"path": {"type": "string"}, "overlay": {"type": "boolean", "default": True},
+           "width": {"type": "integer", "default": 1280}}), "camera_snapshot"),
+    ("camera", "The webcam's exposure (lower: darker, less blur; the lit ball should stay colored, not white), "
+     "gain, and focus (0 far .. 250 near; auto_focus true hands it back to the camera). Saved like the Camera tab.",
+     _obj({"exposure": {"type": "integer"}, "gain": {"type": "integer"}, "focus": {"type": "integer"},
+           "auto_focus": {"type": "boolean"}}), "camera"),
+    ("calibrate_ball", "Calibrate the ball's color from the camera: at x, y (0..1 of the camera image, not mirrored) "
+     "or, without them, where the tracked ball is (else the most saturated bright spot). Black out the projector "
+     "first so only the ball is lit.",
+     _obj({"x": {"type": "number"}, "y": {"type": "number"}}), "calibrate_ball"),
+    ("projection", "Front projection (projector on a wall, the performer in front, the webcam on the projector). "
+     "action 'setup' runs the automatic setup (10-15 s of patterns on the projector: mapping camera to projector, "
+     "steadying a DLP projector's colors for the camera, the delay, how the camera sees projected colors); poll "
+     "with 'status'. Settings: enabled (projection mapping), "
+     "ball_mask (dark disc keeping light off the ball), mask_size (ball radii), nudge_disc_px [dx, dy] (moves the "
+     "disc onto the ball), latency_adjust_ms, lead_visuals, avoid_colors (keep the ball's color out of the "
+     "projection), avoid_margin (degrees), dim_when_lost, lost_level, corners (4 [x, y] in 0..1 of the projector's "
+     "frame: TL, TR, BR, BL), add_mask ([[x, y], ...]), delete_mask (number), clear_masks, test ('card', 'white' "
+     "with the disc and masks dark against it, or 'off'), guides "
+     "(outline, corners, masks and disc on the wall). 'forget' (confirm=true) drops the measurements.",
+     _obj({"action": {"type": "string", "enum": ["status", "setup", "cancel", "forget"], "default": "status"},
+           "enabled": {"type": "boolean"}, "ball_mask": {"type": "boolean"}, "mask_size": {"type": "number"},
+           "nudge_disc_px": {"type": "array", "items": {"type": "number"}},
+           "reset_disc_offset": {"type": "boolean"}, "latency_adjust_ms": {"type": "number"},
+           "lead_visuals": {"type": "boolean"}, "avoid_colors": {"type": "boolean"}, "avoid_margin": {"type": "number"},
+           "dim_when_lost": {"type": "boolean"}, "lost_level": {"type": "number"},
+           "corners": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+           "reset_corners": {"type": "boolean"},
+           "add_mask": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+           "delete_mask": {"type": "integer"}, "clear_masks": {"type": "boolean"},
+           "test": {"type": "string", "enum": ["card", "white", "off"]},
+           "guides": {"type": "boolean"}, "confirm": {"type": "boolean"}}), "projection"),
     ("audio", "List the audio sources (other apps' output, mics, line-ins) and which are on; turn one on or off; "
      "set an active source's gain (0–4).",
      _obj({"enable": {"type": "string"}, "disable": {"type": "string"}, "source": {"type": "string"},

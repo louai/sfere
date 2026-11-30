@@ -88,6 +88,13 @@ class App:
         self.scenes.flip = (-1.0 if out.get("flip_x") else 1.0, -1.0 if out.get("flip_y") else 1.0)
         if self.settings.get("scene") in self.scenes.names:
             self.scenes.select(self.settings["scene"], immediate=True)
+        from .projection import Projection
+        from .projection.output import ProjectorOutput
+        self.projection = Projection(self.settings, save=not args.no_save)
+        self.projector = ProjectorOutput(self.gl)
+        self._proj_preview = None       # the projector's picture for the Projection tab (output context)
+        self._setup_at = None           # when to start the projection setup (after going fullscreen)
+        self._swap_lag = 0.01           # from reading the ball to the frame's swap, smoothed
         glfw.make_context_current(self.ctl_win)
         self.ctx_ui = attach_current_context()
         glfw.swap_interval(0)
@@ -112,6 +119,7 @@ class App:
         self._deadline = 0.0
         self.engine = Engine(self.settings, video=args.video, audio_file=args.audio_file,
                              audio_sources=args.audio, play_audio=not args.mute)
+        self.engine.frame_hook = self.projection.feed
         self.scenes.cam_aspect = self.settings["camera"]["width"] / self.settings["camera"]["height"]
         from . import ui
         self.panels = ui.Panels(self)
@@ -472,6 +480,59 @@ class App:
             if data is not None:
                 push(data)
 
+    # ------------------------------------------------------------------ projection setup
+    def start_projection_setup(self) -> str:
+        """The automatic setup (sfere/projection): fullscreen on the projector first if needed. Returns
+        a problem to show, or ""."""
+        if self.engine.video is not None:
+            return "The setup needs the live camera: go back to the webcam first (Camera tab)."
+        if self.projection.calibrating:
+            return ""
+        if not self.fullscreen_monitor:
+            target = self.preferred_monitor()
+            if target is None:
+                return "No display to put the output on."
+            self.set_fullscreen(target)
+            self._setup_at = time.monotonic() + 1.5     # let the display switch over first
+        else:
+            self._setup_at = time.monotonic()
+        return ""
+
+    def _begin_projection_setup(self):
+        self._setup_at = None
+        fw, fh = self.glfw.get_framebuffer_size(self.out_win)
+        cam, eng = self.settings["camera"], self.engine
+        ctl = eng.controls if eng.controls and eng.controls.available else None
+        info = {k: cam.get(k) for k in ("exposure", "gain", "width", "height")}
+        if ctl:
+            info.update(ctl.get(["exposure_time_absolute", "gain", "white_balance_temperature"]))
+
+        def get_exposure():
+            v = ctl.get(["exposure_time_absolute", "gain"])
+            return v.get("exposure_time_absolute", cam.get("exposure") or 0), v.get("gain", cam.get("gain") or 0)
+
+        def set_exposure(exposure: int, gain: int):     # saved like the Camera tab's sliders
+            cam["exposure"], cam["gain"] = int(exposure), int(gain)
+            ctl.set({"exposure_time_absolute": int(exposure), "gain": int(gain)})
+
+        def recalibrate_ball() -> bool:
+            """The ball's color at a new exposure, with the projector dark: only if it's being followed,
+            and only a small change (a ball keeps its color; a big change means something else)."""
+            spot, cfg = eng.tracked_spot(), eng.tracker.config
+            if spot is None:
+                return False
+            frame, x, y = spot
+            before = (cfg.hue, cfg.min_saturation, cfg.min_value)
+            res = eng.tracker.sample_color(frame, x, y)
+            if not res or abs((res["hue"] - before[0] + 180) % 360 - 180) > 20:
+                cfg.hue, cfg.min_saturation, cfg.min_value = before
+                return False
+            return True
+
+        self.projection.start((fw, fh), self.fullscreen_monitor, info,
+                              camera=(get_exposure, set_exposure) if ctl else None,
+                              recalibrate_ball=recalibrate_ball, refresh=self.display_fps())
+
     def save_scenes(self):
         """Write the scene library, with the current scene's edits, to scenes.json."""
         self.scenes.sync()
@@ -489,11 +550,14 @@ class App:
 
     # ------------------------------------------------------------------ frame
     def preview_id(self, tex: moderngl.Texture) -> int:
-        """The output texture as seen from the UI context (shared GL objects)."""
+        """A texture rendered in the output context (the output, the projector's picture) as seen
+        from the UI context (shared GL objects)."""
         ext = self._preview.get(tex.glo)
         if ext is None or ext.size != tex.size:
             ext = self.ctx_ui.external_texture(tex.glo, tex.size, 4, 0, "f1")
-            self._preview = {tex.glo: ext}
+            self._preview[tex.glo] = ext
+            while len(self._preview) > 4:       # textures replaced after a resize
+                self._preview.pop(next(iter(self._preview)))
             self.ui.register(ext)
         return ext.glo
 
@@ -505,9 +569,16 @@ class App:
             size = self._native_render_size()
             if size != self.scenes.size:
                 self.scenes.resize(size)
-        ball = self.engine.ball(t)
+        proj = self.projection
+        tracking = proj.tracking            # front projection: the ball placed through the calibration
+        self.engine.tracker.projection = tracking
+        # the setup measures the delay from the swap; the ball is read before the frame is drawn
+        lead = proj.latency + self._swap_lag if tracking else 0.0
+        ball = self.engine.ball(t, raw=tracking, lead=lead)
         audio = self.engine.audio.state(t)
         self.last_ball, self.last_audio = ball, audio
+        self.scenes.ball_mapper = proj.ball_to_canvas if tracking else None
+        self.scenes.palette_filter = proj.palette_filter(self.engine.tracker.config)
         if not self.freeze or self.last_tex is None:
             self.last_tex = self.scenes.render(t - self.t0, dt, ball, audio)
         self._cycle_scenes(time.monotonic())
@@ -515,15 +586,69 @@ class App:
         if self.recording or self.vcam:
             self._feed_outputs(time.monotonic())
         fw, fh = glfw.get_framebuffer_size(self.out_win)
-        self.ctx.screen.use()
-        self.ctx.viewport = (0, 0, fw, fh)
-        self.ctx.disable(moderngl.BLEND)
-        rw, rh = self.last_tex.size
-        win_a, img_a = fw / max(fh, 1), rw / rh
-        scale = (img_a / win_a, 1.0) if img_a < win_a else (1.0, win_a / img_a)
-        self.gl.draw_quad(self.p_out, src=self.last_tex, scale=scale, debug=int(self.debug),
-                          ball=(self._ball_uv[0], self._ball_uv[1], ball.visible), beat=float(audio.beat))
+        pattern = None
+        if proj.drives_output:
+            pattern = proj.tick(time.monotonic())
+            self._draw_projection(pattern, ball, t, dt, (max(fw, 1), max(fh, 1)))
+        else:
+            if self.panels.current_tab == "Projection":      # the tab's preview, of what mapping would do
+                self._draw_projection(None, ball, t, dt, (max(fw, 1), max(fh, 1)), to_screen=False)
+            self.ctx.screen.use()
+            self.ctx.viewport = (0, 0, fw, fh)
+            self.ctx.disable(moderngl.BLEND)
+            rw, rh = self.last_tex.size
+            win_a, img_a = fw / max(fh, 1), rw / rh
+            scale = (img_a / win_a, 1.0) if img_a < win_a else (1.0, win_a / img_a)
+            self.gl.draw_quad(self.p_out, src=self.last_tex, scale=scale, debug=int(self.debug),
+                              ball=(self._ball_uv[0], self._ball_uv[1], ball.visible), beat=float(audio.beat))
+        if proj.drives_output:
+            # Wait for the GPU: no frames queue up between here and the wall (each is a frame more
+            # delay for the disc over the ball), the lag measured below includes drawing the frame,
+            # and the setup measures the delay the show will have.
+            self.ctx.finish()
         glfw.swap_buffers(self.out_win)
+        swapped = time.monotonic()
+        self._swap_lag += (min(swapped - t, 0.1) - self._swap_lag) * 0.1
+        if pattern is not None:
+            proj.shown(swapped)
+
+    def _draw_projection(self, pattern, ball, now: float, dt: float, size: tuple[int, int], to_screen: bool = True):
+        """The projector's picture (sfere/projection/output.py): a setup pattern, or the scene through
+        the corner pin with the masks, the dark disc over the ball and the color guard. The
+        Projection tab gets a copy, always with the guides."""
+        proj, cfg = self.projection, self.engine.tracker.config
+        if pattern is not None:
+            kind, what = pattern
+            u = {"source": 3, "solid": what} if kind == "solid" else {"source": 2, "card": what, "card_nearest": True}
+        else:
+            seg, shape = proj.ball_mask(self.engine, ball, now, dt, size, self._swap_lag)
+            card = proj.card(size)
+            u = {"source": 1 if card is not None else 0, "card": card,
+                 "warp_inv": proj.warp_inv, "masks": proj.cfg.get("masks") or None, "mask_aspect": size[0] / size[1],
+                 "seg": seg, "shape": shape, "guard": [b.as_uniform() for b in proj.bands(cfg)], "dim": proj.dim,
+                 "mark_color": proj.mark_color(cfg)}
+            if self.debug and proj.last_ball_proj is not None:
+                u["marker"] = (float(proj.last_ball_proj[0]), float(proj.last_ball_proj[1]), 18.0, 1.0)
+        guides = proj.guides_image(size[0] / size[1]) if pattern is None else None
+        if to_screen:
+            self.ctx.screen.use()
+            self.ctx.viewport = (0, 0, *size)
+            self.projector.draw(size, self.last_tex, overlay=guides if proj.guides else None, **u)
+        if self.panels.current_tab == "Projection":
+            pw = min(960, size[0])
+            ph = max(16, int(round(pw * size[1] / size[0])))
+            if self._proj_preview is None or self._proj_preview.size != (pw, ph):
+                if self._proj_preview is not None:
+                    self._proj_preview.release()
+                self._proj_preview = self.gl.target((pw, ph), dtype="f1")
+            self._proj_preview.use()
+            self.ctx.viewport = (0, 0, pw, ph)
+            if "shape" in u:     # the disc's outline in the preview, sized for it
+                r, f, a, o = u["shape"]
+                k = pw / size[0]
+                u = {**u, "shape": (r * k, f * k, a, 1.5 if o or proj.tracking else 0.0)}
+            self.projector.draw((pw, ph), self.last_tex, overlay=guides, **u)
+            self.ctx.screen.use()
 
     @property
     def _ball_uv(self):
@@ -576,6 +701,13 @@ class App:
         self._frame_count += 1
         if self._frame_count == 3:
             self._place_at_start()
+        if self._setup_at is not None and time.monotonic() >= self._setup_at:
+            try:
+                self._begin_projection_setup()
+            except Exception as e:       # the setup failing to start mustn't end the show
+                self._setup_at = None
+                self.projection.calibrator = None
+                self.projection.last_result, self.projection.last_failed = f"The setup didn't start: {e}", True
         now = time.monotonic()
         dt = min(0.1, max(1e-4, now - self._last))
         self._last = now
@@ -662,5 +794,6 @@ class App:
                 t.recording.launched.wait(60)
             if self.vcam:
                 self.vcam.close()
+            self.engine.frame_hook = None
             self.engine.close()
             self.glfw.terminate()

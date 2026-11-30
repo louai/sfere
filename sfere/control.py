@@ -228,6 +228,8 @@ class Commands:
             "recording_log": app.record_log[-5:],
             "virtual_camera": ({"where": app.vcam.where, "running": app.vcam.alive} if app.vcam
                                else {"error": app.vcam_error} if app.vcam_error else None),
+            "projection": {"mapping": app.projection.on, "set_up": app.projection.calibrated,
+                           "setup_running": app.projection.calibrating},
             "messages": self.scenes.messages[-8:],
         }
 
@@ -276,9 +278,28 @@ class Commands:
         out += [{"effect": k, "kind": k.split(":")[0]} for k in sorted(self.scenes.shader_index) if q in k.lower()]
         return {"count": len(out), "effects": out[:200]}
 
-    def cmd_screenshot(self, path: str | None = None, width: int = 1280):
-        """Save what the output shows as a PNG; returns the file path."""
+    def cmd_screenshot(self, path: str | None = None, width: int = 1280, window: str = "output", tab: str | None = None,
+                       scroll: float | None = None):
+        """Save what the output shows as a PNG (or the control window, on a given tab); returns the file path."""
         import cv2
+        app = self.app
+        if window == "control":
+            if tab:
+                if tab not in __import__("sfere.ui", fromlist=["TABS"]).TABS:
+                    raise CommandError("tab is one of the control window's tabs")
+                app.panels.show_tab(tab)
+            for k in range(3):              # a tab change takes a couple of frames to show
+                if scroll is not None and k == 1:
+                    app.panels.scroll_request = scroll
+                app._ui_shot = False
+                app.render_control()
+            img, app._ui_shot = app._ui_shot, None
+            if not isinstance(img, np.ndarray):
+                raise CommandError("couldn't read the control window")
+            out = Path(path).expanduser() if path else Path.home() / ".cache" / "sfere" / f"control-{time.strftime('%H%M%S')}.png"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(out), cv2.cvtColor(np.ascontiguousarray(img), cv2.COLOR_RGB2BGR))
+            return {"path": str(out), "size": [img.shape[1], img.shape[0]], "tab": app.panels.current_tab}
         tex = self.app.last_tex
         img = np.frombuffer(tex.read(), np.uint8).reshape(tex.height, tex.width, 4)[::-1, :, :3]
         if width and tex.width > width:
@@ -287,6 +308,190 @@ class Commands:
         out.parent.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(out), cv2.cvtColor(np.ascontiguousarray(img), cv2.COLOR_RGB2BGR))
         return {"path": str(out), "size": [img.shape[1], img.shape[0]], "scene": self.scenes.current.name}
+
+    def cmd_camera_snapshot(self, path: str | None = None, overlay: bool = True, width: int = 1280):
+        """Save the camera's latest frame as a PNG, with what sfere makes of it drawn on top: the
+        tracker's ball pixels, the ball, and with a projection setup the projector's frame, the
+        picture's corners, the masks and the dark disc."""
+        import cv2
+        eng, proj = self.app.engine, self.app.projection
+        frame = eng.last_full_frame
+        if frame is None:
+            raise CommandError("no camera frame yet")
+        img = frame.copy()
+        h, w = img.shape[:2]
+        k = np.array([w, h], np.float64)
+        filt = eng.filter
+        info = {"ball": {"state": filt.state, "x": round(float(filt.x[0]), 4), "y": round(float(filt.x[1]), 4),
+                         "radius_px": round(float(filt.radius) * w, 1)}}
+        if overlay:
+            mask = eng.tracker.mask
+            if mask is not None and mask.any():
+                m = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST) > 0
+                img[m] = (0.4 * img[m] + 0.6 * np.array([0, 255, 0])).astype(np.uint8)
+            if filt.state != "lost":
+                c = (int(filt.x[0] * w), int(filt.x[1] * h))
+                cv2.drawMarker(img, c, (255, 255, 255), cv2.MARKER_CROSS, 24, 1)
+                cv2.circle(img, c, max(3, int(filt.radius * w)), (255, 255, 255), 1)
+            if proj.calibrated:
+                m = proj.mapping
+
+                def cam(pts):
+                    return np.round(m.proj_to_cam(np.asarray(pts, np.float64).reshape(-1, 2)) * k).astype(np.int32)
+
+                def dense(poly, n=12):
+                    poly = np.asarray(poly, np.float64)
+                    t = np.linspace(0, 1, n, endpoint=False)[:, None]
+                    return np.concatenate([a + (b - a) * t for a, b in zip(poly, np.roll(poly, -1, 0))])
+                cv2.polylines(img, [np.round(m.frame_in_camera() * k).astype(np.int32)], True, (255, 150, 150), 1)
+                cv2.polylines(img, [cam(dense(proj.corners))], True, (255, 255, 255), 1)
+                for poly in proj.cfg.get("masks") or []:
+                    cv2.polylines(img, [cam(dense(poly))], True, (40, 140, 255), 1)
+                if proj.last_mask is not None:
+                    a, b, r = proj.last_mask
+                    ca = m.proj_to_cam([a])[0]
+                    rad = r * m.proj_size[0] / max(m.px_scale(ca), 1e-6) / m.cam_size[0] * w
+                    cv2.circle(img, tuple(int(v) for v in ca * k), max(2, int(rad)), (255, 60, 230), 1)
+                    info["disc"] = {"center_camera": [round(float(v), 4) for v in ca], "radius_px": round(rad, 1)}
+        if width and w > width:
+            img = cv2.resize(img, (int(width), int(h * width / w)), interpolation=cv2.INTER_AREA)
+        out = Path(path).expanduser() if path else Path.home() / ".cache" / "sfere" / f"camera-{time.strftime('%H%M%S')}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(out), img)
+        return {"path": str(out), "size": [img.shape[1], img.shape[0]], **info}
+
+    def cmd_camera(self, exposure: int | None = None, gain: int | None = None, focus: int | None = None,
+                   auto_focus: bool | None = None):
+        """The webcam's exposure, gain and focus, as the Camera tab sets them (saved with the settings)."""
+        eng, cam = self.app.engine, self.app.settings["camera"]
+        ctl = eng.controls
+        if ctl is None or not ctl.available:
+            raise CommandError("the camera has no adjustable controls (or a video is playing instead)")
+        values = {}
+        for key, ctrl, v in (("exposure", "exposure_time_absolute", exposure), ("gain", "gain", gain),
+                             ("focus", "focus_absolute", focus)):
+            if v is not None:
+                cam[key] = int(v)
+                values[ctrl] = int(v)
+        if auto_focus is not None:
+            cam["lock_focus"] = not auto_focus
+            if auto_focus:
+                cam["focus"] = None
+            values["focus_automatic_continuous"] = int(bool(auto_focus))
+        elif "focus_absolute" in values:
+            values["focus_automatic_continuous"] = 0
+        ctl.set(values)
+        now = ctl.get(["exposure_time_absolute", "gain", "focus_absolute", "focus_automatic_continuous"])
+        return {"settings": {k: cam.get(k) for k in ("exposure", "gain", "focus", "lock_focus")}, "camera_reports": now}
+
+    def cmd_calibrate_ball(self, x: float | None = None, y: float | None = None):
+        """Read the ball's color at (x, y) in the camera image (0..1, as the camera sees it, not
+        mirrored); without a point, where the tracked ball is, or else at the most saturated bright
+        spot (the lit ball, with the projector blacked out)."""
+        import cv2
+        eng = self.app.engine
+        frame = eng.last_full_frame
+        if frame is None:
+            raise CommandError("no camera frame yet")
+        if x is None or y is None:
+            spot = eng.tracked_spot()                     # the ball sfere is following, where it was seen
+            if spot is not None:
+                frame, x, y = spot
+        if x is None or y is None:
+            small = eng.tracker.downscale(frame)
+            hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+            score = cv2.GaussianBlur(hsv[..., 1].astype(np.float32) * (hsv[..., 2] > 60), (5, 5), 0)
+            # a ball keeps its color: prefer spots near the hue it was calibrated at
+            d = np.abs((hsv[..., 0].astype(np.float32) * 2 - eng.tracker.config.hue + 180) % 360 - 180)
+            near = cv2.GaussianBlur(score * (d < 30), (5, 5), 0)
+            if near.max() > 0.5 * score.max():
+                score = near
+            py, px = np.unravel_index(int(np.argmax(score)), score.shape)
+            if score[py, px] <= 0:
+                raise CommandError("nothing bright and colorful in view; give x and y")
+            x, y = (px + 0.5) / small.shape[1], (py + 0.5) / small.shape[0]
+        res = eng.tracker.sample_color(frame, float(x), float(y))
+        if not res:
+            raise CommandError("nothing bright there")
+        cfg = eng.tracker.config
+        return {"at": [round(float(x), 4), round(float(y), 4)], "hue": round(cfg.hue, 1),
+                "hue_tolerance": cfg.hue_tolerance, "min_saturation": cfg.min_saturation, "min_value": cfg.min_value}
+
+    # ------------------------------------------------------------------ projection
+    def cmd_projection(self, action: str = "status", enabled: bool | None = None, ball_mask: bool | None = None,
+                       mask_size: float | None = None, nudge_disc_px: list | None = None,
+                       reset_disc_offset: bool | None = None, latency_adjust_ms: float | None = None,
+                       lead_visuals: bool | None = None, avoid_colors: bool | None = None,
+                       avoid_margin: float | None = None, dim_when_lost: bool | None = None,
+                       lost_level: float | None = None, corners: list | None = None, reset_corners: bool | None = None,
+                       add_mask: list | None = None, delete_mask: int | None = None, clear_masks: bool | None = None,
+                       test: str | None = None, guides: bool | None = None, confirm: bool = False):
+        """Front projection: run the automatic setup and change how the picture meets the wall."""
+        app, proj = self.app, self.app.projection
+        cfg = proj.cfg
+        out = {}
+        if action == "setup":
+            problem = app.start_projection_setup()
+            if problem:
+                raise CommandError(problem)
+            out["started"] = True
+        elif action == "cancel":
+            proj.cancel()
+        elif action == "forget":
+            if not confirm:
+                raise CommandError("this drops the measured mapping, delay and colors; repeat with confirm=true")
+            proj.forget()
+        elif action != "status":
+            raise CommandError("action is one of status, setup, cancel, forget")
+        for key, v in (("enabled", enabled), ("ball_mask", ball_mask), ("lead_visuals", lead_visuals),
+                       ("avoid_colors", avoid_colors), ("dim_when_lost", dim_when_lost)):
+            if v is not None:
+                cfg[key] = bool(v)
+        for key, v, lo, hi in (("mask_size", mask_size, 1.0, 4.0), ("latency_adjust_ms", latency_adjust_ms, -150, 150),
+                               ("avoid_margin", avoid_margin, 0.0, 40.0), ("lost_level", lost_level, 0.0, 0.6)):
+            if v is not None:
+                cfg[key] = min(max(float(v), lo), hi)
+        fw, fh = app.glfw.get_framebuffer_size(app.out_win)
+        if reset_disc_offset:
+            cfg["mask_offset"] = [0.0, 0.0]
+        if nudge_disc_px:
+            dx, dy = (float(v) for v in nudge_disc_px)
+            o = proj.offset
+            cfg["mask_offset"] = [round(o[0] + dx / max(fw, 1), 5), round(o[1] + dy / max(fh, 1), 5)]
+        if reset_corners:
+            proj.reset_corners()
+        if corners is not None:
+            c = np.asarray(corners, np.float64)
+            if c.shape != (4, 2):
+                raise CommandError("corners are four [x, y] pairs (0..1 of the projector's frame): "
+                                   "top-left, top-right, bottom-right, bottom-left")
+            old = proj.cfg.get("corners")
+            for i in range(4):
+                if not proj.set_corner(i, c[i]):
+                    cfg["corners"] = old
+                    raise CommandError("those corners twist or fold the picture")
+        if add_mask is not None and not proj.add_mask(add_mask):
+            raise CommandError("a mask needs at least three [x, y] points (0..1 of the projector's frame)")
+        if delete_mask is not None:
+            n = len(cfg.get("masks") or [])
+            if not 1 <= int(delete_mask) <= n:
+                raise CommandError(f"there are {n} masks, numbered from 1")
+            proj.remove_mask(int(delete_mask) - 1)
+        if clear_masks:
+            cfg["masks"] = []
+        if test is not None:
+            if test not in ("card", "white", "off"):
+                raise CommandError("test is 'card', 'white' or 'off'")
+            proj.test = None if test == "off" else test
+        if guides is not None:
+            app.panels.proj_guides = bool(guides)
+            if guides:
+                app.panels.show_tab("Projection")
+        out.update(proj.status(app.engine.tracker.config))
+        out["output_size"] = [fw, fh]
+        out["fullscreen_on"] = app.fullscreen_monitor
+        out["frame_lag_ms"] = round(app._swap_lag * 1000, 1)     # reading the ball -> frame handed to the display
+        return out
 
     # ------------------------------------------------------------------ scenes
     def cmd_select_scene(self, scene, immediate: bool = False):

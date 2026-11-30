@@ -20,6 +20,7 @@ DEFAULTS: dict = {
         "gain": None,
         "lock_white_balance": True,
         "lock_focus": True,
+        "focus": None,        # 0 (far) .. 250 (near) with lock_focus; None = where autofocus left it
         "steady_framerate": True,
     },
     "tracking": {
@@ -73,6 +74,26 @@ DEFAULTS: dict = {
         "max_stretch": 0.08,  # how far a track may be sped up or slowed down
         "follow_movement": True,   # nudge the playing track's tempo toward the movement
         "volume": 1.0,
+    },
+    "projection": {
+        # Front projection with the camera on the projector (sfere/projection). Corners and masks
+        # are in the projector's frame: x right, y down, 0..1.
+        "enabled": False,      # warp to the corners, masks; with the setup measured, the ball by the camera
+        "steady_exposure": True,   # the setup may lengthen the camera's exposure to whole turns of a DLP color wheel
+        "corners": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],   # top-left, top-right, bottom-right, bottom-left
+        "masks": [],           # polygons where no light goes
+        "ball_mask": True,     # a dark disc keeps the projector's light off the ball
+        "mask_size": 2.0,      # its radius in ball radii
+        "mask_margin": 0.006,  # plus this, as a fraction of the output width
+        "mask_feather": 0.006,
+        "mask_offset": [0.0, 0.0],   # nudges the disc onto the ball: the camera sees it from a little off the lens
+        "mask_spread_ms": 40.0,      # the disc covers the predicted path this long either side
+        "latency_adjust_ms": 0.0,    # added to the measured projector -> camera delay
+        "lead_visuals": True,  # visuals follow where the ball will be when the frame reaches the wall
+        "avoid_colors": True,  # keep colors the camera could take for the ball out of the projection
+        "avoid_margin": 10.0,  # degrees beyond the ball's hue tolerance
+        "dim_when_lost": True,  # dim the projection while the ball is lost, so the camera can find it again
+        "lost_level": 0.15,
     },
     "ui": {
         # auto = on when a touch screen is connected: larger controls, finger scrolling, and
