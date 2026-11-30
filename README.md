@@ -65,7 +65,8 @@ Every shader also receives sfere's uniforms:
 - `uBallVel`;
 - `uSub`, `uBass`, `uMid`, `uHigh`, `uLevel`;
 - `uBeat`, `uBeatPhase`, `uBpm`;
-- `uPrevFrame`.
+- `uPrevFrame`;
+- `uPalette[4]`, the scene's colors.
 
 `iMouse` and ISF `point2D` inputs follow the ball. Check each shader's license before using it at paid performances: most Shadertoy shaders are non-commercial (CC BY-NC-SA).
 

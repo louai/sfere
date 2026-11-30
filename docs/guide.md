@@ -84,7 +84,7 @@ The **File player** plays an audio file through sfere for testing at home.
 
 ## 3. Scenes: pick and edit the look
 
-A scene is a stack of effect layers plus post-processing. sfere comes with eight:
+A scene is a stack of effect layers plus post-processing. sfere comes with eighteen:
 
 | Scene | Look |
 |---|---|
@@ -96,6 +96,18 @@ A scene is a stack of effect layers plus post-processing. sfere comes with eight
 | 6 Neon Shaders | Downloaded-style shaders: hexagons, a plasma orb, a radial burst |
 | 7 Ink Tunnel | A tunnel and multipass ink trails |
 | 8 Slipstream | Four trails and a spray of sparks follow the ball's direction and speed; each glows with one part of the music: sub-bass (pink), bass (orange), mids (aqua), highs (blue) |
+| Halo | Rings on the beat and three slow satellites around a golden glow |
+| Comet | A long icy tail shedding embers that fall away |
+| Calligraphy | Brush strokes that fade over a few seconds: thin when the ball moves slowly, broad when it's fast |
+| Sparkler | Gold sparks thrown along the ball's path, a burst on every beat |
+| Pulse | Thin rings on every beat and a glow that breathes with the sub-bass |
+| Fireflies | Slow amber lights drifting off the ball, others circling far out |
+| Silk | Four long ribbons, one per band of the music, fanning out as the ball speeds up |
+| Meteor Shower | Bursts on the beat that fall as streaks, with a light rain of embers |
+| Vortex | The path's echoes turn and spread out across the wall |
+| Breadcrumbs | A dotted line of stars where the ball has been, and a ring when it stops |
+
+The last ten are made for [front projection](#front-projection-the-camera-on-the-projector), and work as well on a screen.
 
 Switch scenes with the **Scene** dropdown at the top, or the keys 1 to 9 for the first nine scenes. The Scenes tab edits the current scene. Every change is kept: switch away and back, or restart sfere, and the scene is as you left it.
 
@@ -281,6 +293,18 @@ The camera doesn't see projected colors as they are sent: the projector's colors
 
 **Margin** widens the crossed-out hues. If the tab warns that projected white looks like the ball, lower the camera's exposure or calibrate the ball again.
 
+### Scenes for front projection
+
+Every light the projector puts on the wall also lands on you, and the camera has to keep seeing the ball through it. Scenes that work well:
+
+- keep the wall dark, with light only where the ball goes: no backdrop, or a very faint one;
+- frame the ball instead of covering it: rings, satellites and halos a little way out (the ball sits in its dark disc);
+- keep glows moderate: bloom about 1 or less, exposure about 1, some vignette;
+- leave the ball's color out of the palette (for a green ball, no greens); the color guard catches the rest;
+- start trails a moment behind the ball: the **gap** setting of the trail and band trails effects keeps their brightest part off it.
+
+The last ten built-in scenes follow these rules. Full-screen shaders light the whole wall and the performer; if you use one, keep its **gain** low.
+
 A DLP projector shows its colors one after another, on a spinning color wheel. With an exposure shorter than a turn of the wheel, the camera sees projected light as rainbow stripes, and some stripes of almost any color look like a green or cyan ball. With **Steady the projector's colors for the camera** on (the default), the setup notices the stripes and lengthens the camera's exposure to a whole number of turns of the wheel, lowering the gain to keep the brightness, then reads the ball's color again if it is in view. On this projector that took the exposure from 2.4 to 4.2 ms, narrowed the crossed-out hues from most of the circle to the greens, and kept the ball tracked in every scene. The setup's summary says when it changed the exposure.
 
 ## Using a touch screen
@@ -371,6 +395,7 @@ Every shader receives sfere's own uniforms:
 | uBeatPhase | Position within the beat, 0 to 1 |
 | uBpm | The tempo |
 | uPrevFrame | The previous output frame |
+| uPalette[4] | The scene's four palette colors (under front projection, already moved off the ball's color) |
 
 Shadertoy's `iMouse` and ISF `point2D` inputs follow the ball, so most shaders react to it without changes. If a shader fails to compile, its error appears in the messages and the show keeps running.
 

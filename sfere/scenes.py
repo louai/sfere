@@ -126,6 +126,136 @@ PRESETS: list[dict] = [
         ],
         "bind": {"orb.brightness": ["audio.level", 0.6, 1.3, 0.1]},
     },
+    # Made for front projection (sfere/projection), where the projector lights the performer and the
+    # camera has to keep seeing the ball: the wall stays dark except where the ball goes; rings and
+    # satellites frame the ball rather than cover it (it sits in a dark disc); glows, bloom and
+    # exposure stay moderate; palettes keep clear of greens, the color of the green ball they were
+    # tuned with (the projection's color guard takes care of other balls).
+    {
+        # rings on the beat and three slow satellites around a golden halo
+        "name": "Halo",
+        "palette": ["#ffd27a", "#ff9a3c", "#fff1d6", "#ff6b6b"],
+        "post": {"decay": 0.86, "bloom": 0.8, "bloom_threshold": 0.55, "vignette": 0.5},
+        "layers": [
+            {"effect": "ripples", "values": {"speed": 0.35, "life": 1.6, "thickness": 0.035, "brightness": 1.0}},
+            {"effect": "orbiters", "values": {"count": 3, "radius": 5.0, "bass_radius": 1.5, "beats_per_turn": 2.0,
+                                              "size": 0.009}},
+            {"effect": "orb", "values": {"size": 2.4, "brightness": 0.9, "pulse": 0.4}},
+        ],
+    },
+    {
+        # a long icy tail shedding embers that fall away
+        "name": "Comet",
+        "palette": ["#9fd3ff", "#4d7cff", "#c7a6ff", "#ffffff"],
+        "post": {"decay": 0.82, "bloom": 0.9, "bloom_threshold": 0.5, "vignette": 0.5},
+        "layers": [
+            {"effect": "embers", "values": {"rate": 600, "idle_rate": 10, "life": 1.4, "rise": -0.08, "size": 0.006,
+                                            "warmth": 0.6}},
+            {"effect": "trail", "values": {"length": 1.2, "width": 0.02, "speed_width": 1.5, "color_spread": 0.5,
+                                           "gap": 0.04}},
+            {"effect": "orb", "values": {"size": 2.0, "brightness": 0.8, "pulse": 0.3}},
+        ],
+    },
+    {
+        # brush strokes that fade over a few seconds: thin when the ball is slow, broad when it's fast
+        "name": "Calligraphy",
+        "palette": ["#fff4e0", "#ffe2b0", "#ffd0c0", "#f0e6ff"],
+        "post": {"decay": 0.99, "bloom": 0.5, "bloom_threshold": 0.6, "vignette": 0.4},
+        "layers": [
+            {"effect": "trail", "values": {"length": 0.06, "width": 0.003, "speed_width": 4.0, "brightness": 0.3,
+                                           "taper": 0.0, "color_spread": 0.1, "gap": 0.03, "feedback": 1}},
+            {"effect": "orb", "values": {"size": 1.6, "brightness": 0.4, "pulse": 0.0}},
+        ],
+    },
+    {
+        # gold sparks thrown along the ball's path, a burst on every beat
+        "name": "Sparkler",
+        "palette": ["#fff0b3", "#ffc14d", "#ff8a3d", "#ffffff"],
+        "post": {"decay": 0.72, "bloom": 1.0, "bloom_threshold": 0.5, "vignette": 0.45},
+        "layers": [
+            {"effect": "velocity_sparks", "values": {"rate": 1800, "carry": 0.6, "spread": 0.7, "kick": 0.35,
+                                                     "life": 0.6, "drag": 2.5, "streak": 0.035, "width": 0.0025,
+                                                     "glow": 1.5, "base": 0.5}},
+            {"effect": "sparkles", "values": {"amount": 30, "speed": 0.5, "life": 0.8, "gravity": -0.8, "size": 0.008}},
+            {"effect": "orb", "values": {"size": 1.6, "brightness": 0.7, "pulse": 0.3}},
+        ],
+    },
+    {
+        # the music made visible: thin rings on every beat and a glow that breathes with the sub-bass
+        "name": "Pulse",
+        "palette": ["#ff2bd6", "#9b5cff", "#3d7bff", "#ff3d5a"],
+        "post": {"decay": 0.8, "bloom": 0.9, "bloom_threshold": 0.55, "vignette": 0.55},
+        "layers": [
+            {"effect": "ripples", "values": {"speed": 0.6, "life": 1.5, "thickness": 0.02, "brightness": 1.1,
+                                             "rings_per_beat": 2}},
+            {"effect": "orb", "values": {"size": 2.2, "brightness": 0.7, "pulse": 1.2}},
+        ],
+    },
+    {
+        # slow amber lights drifting off the ball, others circling far out
+        "name": "Fireflies",
+        "palette": ["#ffcf6b", "#ffb347", "#ffe7a3", "#ff8f6b"],
+        "post": {"decay": 0.9, "bloom": 1.0, "bloom_threshold": 0.45, "vignette": 0.6},
+        "layers": [
+            {"effect": "embers", "values": {"rate": 120, "idle_rate": 35, "life": 3.5, "rise": 0.06, "size": 0.005,
+                                            "warmth": 0.11}},
+            {"effect": "sparkles", "values": {"amount": 10, "speed": 0.15, "life": 2.5, "gravity": 0.03, "size": 0.007,
+                                              "on_beat": 0, "on_onset": 0, "on_subdivision": 1}},
+            {"effect": "orbiters", "values": {"count": 5, "radius": 6.0, "bass_radius": 2.0, "beats_per_turn": 8.0,
+                                              "size": 0.006}},
+            {"effect": "orb", "values": {"size": 2.0, "brightness": 0.6, "pulse": 0.3}},
+        ],
+    },
+    {
+        # four long ribbons, one per band of the music, fanning out as the ball speeds up
+        "name": "Silk",
+        "palette": ["#ff4fa3", "#a46bff", "#4f8bff", "#ffb14f"],
+        "post": {"decay": 0.8, "bloom": 0.7, "bloom_threshold": 0.55, "vignette": 0.5},
+        "layers": [
+            {"effect": "band_trails", "values": {"length": 2.2, "width": 0.0035, "spacing": 0.014, "speed_spread": 2.5,
+                                                 "glow": 1.8, "base": 0.15, "taper": 0.9, "gap": 0.05}},
+            {"effect": "orb", "values": {"size": 1.8, "brightness": 0.6, "pulse": 0.3}},
+        ],
+    },
+    {
+        # bursts on the beat that fall as streaks, with a light rain of embers
+        "name": "Meteor Shower",
+        "palette": ["#ffffff", "#9fc5ff", "#b48cff", "#ff8fd0"],
+        "post": {"decay": 0.8, "bloom": 0.9, "bloom_threshold": 0.5, "vignette": 0.5},
+        "layers": [
+            {"effect": "sparkles", "values": {"amount": 45, "speed": 0.35, "life": 1.8, "gravity": -1.4, "size": 0.009,
+                                              "feedback": 1}},
+            {"effect": "embers", "values": {"rate": 250, "idle_rate": 20, "life": 1.6, "rise": -0.6, "size": 0.005,
+                                            "warmth": 0.62}},
+            {"effect": "trail", "values": {"length": 0.3, "width": 0.012, "color_spread": 0.2, "gap": 0.04}},
+            {"effect": "orb", "values": {"size": 1.8, "brightness": 0.7}},
+        ],
+    },
+    {
+        # the path's echoes turn and spread out across the wall
+        "name": "Vortex",
+        "palette": ["#8f5bff", "#3d6bff", "#ff4fc8", "#ffb38a"],
+        "post": {"decay": 0.93, "bloom": 0.8, "bloom_threshold": 0.55, "vignette": 0.55, "zoom": 1.006,
+                 "rotate": 0.35},
+        "layers": [
+            {"effect": "trail", "values": {"length": 0.1, "width": 0.008, "speed_width": 2.0, "brightness": 0.5,
+                                           "taper": 0.0, "gap": 0.03, "feedback": 1}},
+            {"effect": "sparkles", "values": {"amount": 15, "speed": 0.6, "life": 1.0, "size": 0.007, "feedback": 1}},
+            {"effect": "orb", "values": {"size": 1.8, "brightness": 0.6}},
+        ],
+    },
+    {
+        # a dotted line of stars where the ball has been, and a ring when it stops
+        "name": "Breadcrumbs",
+        "palette": ["#ffffff", "#ffd59a", "#ffa8c8", "#a8c4ff"],
+        "post": {"decay": 0.85, "bloom": 0.6, "bloom_threshold": 0.6, "vignette": 0.5},
+        "layers": [
+            {"effect": "constellation", "values": {"interval": 0.05, "life": 3.0, "link": 0.0, "star_size": 0.006,
+                                                   "line_width": 0.0005, "brightness": 1.0}},
+            {"effect": "ripples", "values": {"on_beat": 0, "on_stall": 1, "brightness": 0.8, "speed": 0.4}},
+            {"effect": "orb", "values": {"size": 1.6, "brightness": 0.5, "pulse": 0.2}},
+        ],
+    },
 ]
 
 

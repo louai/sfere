@@ -139,7 +139,8 @@ def test_new_built_in_scenes_join_an_existing_library(tmp_path, monkeypatch):
     old = [s for s in library.defaults() if s["name"] in library.FIRST_PRESETS and s["name"] != "Museum"]
     library.path().write_text(json.dumps({"version": 1, "scenes": old}))
     names = [s["name"] for s in library.load({})]
-    assert names[-1] == "Slipstream" and "Museum" not in names
+    newer = [p["name"] for p in library.PRESETS if p["name"] not in library.FIRST_PRESETS]
+    assert names[len(old):] == newer and newer[0] == "Slipstream" and "Museum" not in names
     library.save(library.load({}))
     assert [s["name"] for s in library.load({})].count("Slipstream") == 1     # added once
     specs = library.load({})

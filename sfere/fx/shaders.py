@@ -2,7 +2,8 @@
 
 Drop files into effects/shadertoy/*.glsl or effects/isf/*.fs (subfolders too). Each loaded shader also
 gets sfere's uniforms: uBall (x, y, radius, visible in 0..1 output uv), uBallVel, uSub,
-uBass, uMid, uHigh, uLevel, uBeat, uBeatPhase, uBpm, uPrevFrame. Shadertoy's iMouse and
+uBass, uMid, uHigh, uLevel, uBeat, uBeatPhase, uBpm, uPrevFrame, uPalette[4] (the scene's
+colors). Shadertoy's iMouse and
 ISF point2D inputs follow the ball. A shader that fails to compile shows its error and
 draws nothing; the show keeps running.
 
@@ -38,6 +39,7 @@ uniform float uBeat;
 uniform float uBeatPhase;
 uniform float uBpm;
 uniform sampler2D uPrevFrame;
+uniform vec3 uPalette[4];
 """
 
 BLEND_FS = """#version 330
@@ -127,9 +129,12 @@ class ShaderEffect(Effect):
     def sfere_uniforms(self, f: Frame) -> dict:
         a, b = f.audio, f.ball
         # uBall: x, y in 0..1 of the output, radius in units of the output height, visibility
+        # the scene's palette, four colors (repeated if it has fewer), already moved off the ball's
+        # color under front projection
+        pal = [tuple(float(x) for x in f.palette[i % len(f.palette)][:3]) for i in range(4)] if f.palette else [(1.0, 1.0, 1.0)] * 4
         return dict(uBall=(b.u, b.v, b.r, b.visible), uBallVel=(b.vx, b.vy),
                     uSub=a.sub, uBass=a.bass, uMid=a.mid, uHigh=a.high, uLevel=a.level, uBeat=a.beat,
-                    uBeatPhase=a.beat_phase, uBpm=a.bpm, uPrevFrame=f.pipeline.prev)
+                    uBeatPhase=a.beat_phase, uBpm=a.bpm, uPrevFrame=f.pipeline.prev, uPalette=[x for c in pal for x in c])
 
     def draw(self, f: Frame) -> None:
         if self.error:

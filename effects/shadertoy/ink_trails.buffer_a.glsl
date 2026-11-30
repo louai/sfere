@@ -15,7 +15,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 m = iMouse.xy;
     float d = length((fragCoord - m) / res.y);
     float r = max(uBall.z, 0.01) * 1.8;
-    vec3 ink = 0.5 + 0.5 * cos(6.2831 * (vec3(0.05, 0.4, 0.75) + iTime * 0.07));
+    float k = fract(iTime * 0.035) * 4.0;          // the ink drifts through the scene's palette
+    int i = int(k);
+    vec3 ink = mix(uPalette[i], uPalette[(i + 1) % 4], smoothstep(0.0, 1.0, fract(k)));
     float inject = (iMouse.z >= 0.0 ? 1.0 : 0.0) * exp(-pow(d / r, 2.0)) * (0.25 + 0.6 * uBeat);
     fragColor = vec4(min(prev + ink * inject, vec3(4.0)), 1.0);
 }

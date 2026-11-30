@@ -18,6 +18,12 @@ def _ball_color(f: Frame, offset: float = 0.0, speed: float = 0.05) -> np.ndarra
     return palette_color(f.palette, f.t * speed + offset)
 
 
+def _without_gap(points, t: float, gap: float) -> np.ndarray:
+    """A path's points (time first) as an array, without the last `gap` seconds."""
+    arr = np.array(points, "f4")
+    return arr[arr[:, 0] <= t - gap] if gap > 0 and len(arr) else arr
+
+
 class Orb(Effect):
     """The ball itself: a glowing orb at the tracked position."""
     name = "orb"
@@ -58,6 +64,8 @@ class Trail(Effect):
         "brightness": Param(1.0, 0.0, 3.0),
         "color_spread": Param(0.35, 0.0, 1.0, help="how far along the palette the tail reaches"),
         "taper": Param(1.0, 0.0, 1.0, help="thin the tail; 0 for even lines (light painting)"),
+        "gap": Param(0.0, 0.0, 0.3, help="seconds of path left out next to the ball: under front projection "
+                                         "this keeps the trail's bright head off it"),
     }
 
     def __init__(self, gl, **v):
@@ -73,9 +81,9 @@ class Trail(Effect):
             self.points.popleft()
 
     def draw(self, f: Frame):
-        if len(self.points) < 3:
+        arr = _without_gap(self.points, f.t, self["gap"])
+        if len(arr) < 3:
             return
-        arr = np.array(self.points, "f4")
         step = max(1, len(arr) // 160)
         arr = arr[::step]
         pts = catmull_rom(arr[:, 1:3], 3)
@@ -549,6 +557,7 @@ class BandTrails(Effect):
         "glow": Param(2.2, 0.0, 5.0, help="how much each band's energy brightens its ribbon"),
         "base": Param(0.12, 0.0, 1.0, help="brightness with no sound"),
         "taper": Param(1.0, 0.0, 1.0),
+        "gap": Param(0.0, 0.0, 0.3, help="seconds of path left out next to the ball (front projection)"),
     }
 
     def __init__(self, gl, **v):
@@ -564,9 +573,9 @@ class BandTrails(Effect):
             self.points.popleft()
 
     def draw(self, f: Frame):
-        if len(self.points) < 3:
+        arr = _without_gap(self.points, f.t, self["gap"])
+        if len(arr) < 3:
             return
-        arr = np.array(self.points, "f4")
         arr = arr[::max(1, len(arr) // 120)]
         pts = catmull_rom(arr[:, 1:3], 3)
         n = len(pts)
