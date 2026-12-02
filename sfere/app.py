@@ -640,7 +640,8 @@ class App:
             seg, shape = proj.ball_mask(self.engine, ball, now, dt, size, self._swap_lag)
             card = proj.card(size)
             u = {"source": 1 if card is not None else 0, "card": card,
-                 "warp_inv": proj.warp_inv, "masks": proj.cfg.get("masks") or None, "mask_aspect": size[0] / size[1],
+                 "warp_inv": proj.warp_inv, "view": proj.view,
+                 "masks": proj.cfg.get("masks") or None, "mask_aspect": size[0] / size[1],
                  "allow": proj.allowed(),
                  "seg": seg, "shape": shape, "guard": [b.as_uniform() for b in proj.bands(cfg)], "dim": proj.dim,
                  "mark_color": proj.mark_color(cfg)}

@@ -49,9 +49,13 @@ def _unpack(d):
     return np.frombuffer(base64.b64decode(d["data"]), np.float32).reshape(d["shape"]).astype(np.float64)
 
 
+SURFACE_GRID = (96, 54)      # cells across and down the projector's frame for the wall in 3D
+
+
 class Rig:
     def __init__(self, K: np.ndarray, R: np.ndarray, t: np.ndarray, M: np.ndarray, proj_size, wall: np.ndarray,
-                 ball_diameter_m: float, cam_size, report: dict | None = None):
+                 ball_diameter_m: float, cam_size, report: dict | None = None, surface: np.ndarray | None = None,
+                 crease: np.ndarray | None = None):
         self.K = np.asarray(K, np.float64)          # the camera (at its place)
         self.R, self.t = np.asarray(R, np.float64), np.asarray(t, np.float64).reshape(3)   # X_cam = R X_A + t (m)
         self.M = np.asarray(M, np.float64)          # 3x4: a point in frame A -> projector pixels
@@ -60,8 +64,37 @@ class Rig:
         self.wall = wall                            # (rows, cols): camera -> wall distance (m), NaN unknown
         self.ball_r = ball_diameter_m / 2
         self.report = report or {}
-        Kp, Rp, c = cv2.decomposeProjectionMatrix(self.M)[:3]
-        self.proj_center = (c[:3] / c[3]).ravel()   # the projector's lens, in frame A
+        self.proj_center = np.linalg.solve(self.M[:, :3], -self.M[:, 3])     # the projector's lens, in frame A
+        # the projector's axes (x right, y down, z forward), from M's rows: M[:, :3] = s K R, s > 0
+        # since the wall is in front, K upper triangular with a positive diagonal
+        r3 = self.M[2, :3] / np.linalg.norm(self.M[2, :3])
+        r2 = self.M[1, :3] - (self.M[1, :3] @ r3) * r3
+        r2 /= np.linalg.norm(r2)
+        self.proj_R = np.stack([np.cross(r2, r3), r2, r3])     # frame A -> the projector's frame
+        # the wall over the projector's frame (rows, cols, 3), frame A, NaN where unmeasured
+        self.surface = surface
+        self.crease = None if crease is None else np.asarray(crease, np.float64)   # a corner's crease, frame A
+        # the room: x right, y up, z ahead as seen from the projector, level with a corner's crease
+        # when there is one (the crease is plumb), else with the projector
+        down = np.array([0.0, 1.0, 0.0])
+        if self.crease is not None:
+            c = self.proj_R @ self.crease
+            if abs(c[1]) > 0.7:
+                down = c * np.sign(c[1])
+        ahead = np.array([0.0, 0.0, 1.0]) - down[2] * down
+        ahead /= np.linalg.norm(ahead)
+        self.room_R = np.stack([np.cross(down, ahead), -down, ahead])   # the projector's frame -> room
+
+    def to_room(self, XA: np.ndarray) -> np.ndarray:
+        """Points in frame A -> the room (m): x right, y up, z ahead; the projector at 0."""
+        return (np.asarray(XA, np.float64).reshape(-1, 3) - self.proj_center) @ self.proj_R.T @ self.room_R.T
+
+    def from_room(self, P: np.ndarray) -> np.ndarray:
+        return np.asarray(P, np.float64).reshape(-1, 3) @ self.room_R @ self.proj_R + self.proj_center
+
+    @property
+    def camera_in_room(self) -> np.ndarray:
+        return self.to_room(-self.R.T @ self.t)[0]
 
     def wall_distance(self, cam_xy) -> np.ndarray:
         gh, gw = self.wall.shape
@@ -113,7 +146,8 @@ class Rig:
             if key in rep:
                 rep[key] = [round(float(v) * k, 3) for v in rep[key]]
         return Rig(self.K, self.R, self.t * k, self.M @ np.diag([1 / k, 1 / k, 1 / k, 1.0]), self.proj_size,
-                   self.wall * k, ball_diameter_m, self.cam_size, rep)
+                   self.wall * k, ball_diameter_m, self.cam_size, rep,
+                   None if self.surface is None else self.surface * k, self.crease)
 
     def radius_at(self, cam_xy, dist_m: float) -> float:
         """The ball's radius where the projector meets it, as a fraction of the projector's width."""
@@ -122,12 +156,15 @@ class Rig:
     def to_json(self) -> dict:
         return {"K": self.K.tolist(), "R": self.R.tolist(), "t": self.t.tolist(), "M": self.M.tolist(),
                 "proj_size": list(self.proj_size), "cam_size": list(self.cam_size), "wall": _pack(self.wall),
-                "ball_diameter_m": self.ball_r * 2, "report": self.report}
+                "ball_diameter_m": self.ball_r * 2, "report": self.report,
+                "surface": None if self.surface is None else _pack(self.surface),
+                "crease": None if self.crease is None else self.crease.tolist()}
 
     @classmethod
     def from_json(cls, d: dict, ball_diameter_m: float | None = None) -> "Rig":
         return cls(d["K"], d["R"], d["t"], d["M"], d["proj_size"], _unpack(d["wall"]),
-                   ball_diameter_m or d.get("ball_diameter_m", 0.1), d["cam_size"], d.get("report"))
+                   ball_diameter_m or d.get("ball_diameter_m", 0.1), d["cam_size"], d.get("report"),
+                   _unpack(d["surface"]) if d.get("surface") else None, d.get("crease"))
 
 
 class RigError(Exception):
@@ -260,10 +297,41 @@ def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline
               "camera_from_projector_m": [round(float(v), 3) for v in rel],
               "projector_hfov_deg": round(abs(hfov_p), 1),
               "wall_distance_m": [round(float(np.nanmin(wall)), 2), round(float(np.nanmax(wall)), 2)]}
-    angle = _corner_angle(XA)
-    if angle is not None:
-        report["corner_angle_deg"] = round(angle, 1)
-    return Rig(K, R, t, M, proj_size, wall, ball_diameter_m, cam_size, report)
+    corner = _corner_angle(XA)
+    crease = None
+    if corner is not None:
+        report["corner_angle_deg"] = round(corner[0], 1)
+        crease = corner[1]
+    # the wall over the projector's frame, for points of view (pov.py)
+    sw, sh = SURFACE_GRID
+    sx = np.clip((pp[:, 0] * sw).astype(int), 0, sw - 1)
+    sy = np.clip((pp[:, 1] * sh).astype(int), 0, sh - 1)
+    # each cell's point at its center: a plane fit (3D against projector position) to the points in it
+    key = sy * sw + sx
+    du, dv = pp[:, 0] * sw - sx - 0.5, pp[:, 1] * sh - sy - 0.5
+    n = sw * sh
+
+    def acc(w):
+        return np.bincount(key, w, minlength=n)
+    one = np.ones(len(pp))
+    A = np.stack([np.stack([acc(one), acc(du), acc(dv)], -1), np.stack([acc(du), acc(du * du), acc(du * dv)], -1),
+                  np.stack([acc(dv), acc(du * dv), acc(dv * dv)], -1)], -2)            # (n, 3, 3)
+    rhs = np.stack([np.stack([acc(XA[:, i]), acc(du * XA[:, i]), acc(dv * XA[:, i])], -1) for i in range(3)], -1)
+    surface = np.full((n, 3), np.nan)
+    full = (A[:, 0, 0] >= 3) & (np.abs(np.linalg.det(A)) > 1e-6)
+    surface[full] = np.linalg.solve(A[full], rhs[full])[:, 0, :]
+    few = (A[:, 0, 0] > 0) & ~full
+    surface[few] = rhs[few][:, 0, :] / A[few, 0, 0][:, None]
+    surface = surface.reshape(sh, sw, 3)
+    surface = np.stack([_fill(surface[..., i]) for i in range(3)], -1)
+    # less noise: each point the mean of its 3x3 neighbourhood (the measured cells among it)
+    pad = np.pad(surface, ((1, 1), (1, 1), (0, 0)), constant_values=np.nan)
+    stack = np.stack([pad[1 + dy:1 + dy + sh, 1 + dx:1 + dx + sw] for dy in (-1, 0, 1) for dx in (-1, 0, 1)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        smooth = np.nanmean(stack, axis=0)
+    surface = np.where(np.isfinite(surface), smooth, np.nan)
+    return Rig(K, R, t, M, proj_size, wall, ball_diameter_m, cam_size, report, surface, crease)
 
 
 def _relative(K, px_a, px_b, cam_size):
@@ -336,8 +404,9 @@ def _fill(grid: np.ndarray) -> np.ndarray:
     return g
 
 
-def _corner_angle(X: np.ndarray) -> float | None:
-    """The angle between the two largest planes in the measured wall (90 in a room's corner)."""
+def _corner_angle(X: np.ndarray):
+    """The angle between the two largest planes in the measured wall (90 in a room's corner), and
+    the direction of their crease; or None."""
     rng = np.random.default_rng(0)
     left, normals = np.arange(len(X)), []
     scale = np.median(np.linalg.norm(X - X.mean(0), axis=1))
@@ -360,4 +429,8 @@ def _corner_angle(X: np.ndarray) -> float | None:
         n = np.linalg.svd(pts - pts.mean(0))[2][2]
         normals.append(n)
         left = left[~best[1]]
-    return float(np.degrees(np.arccos(np.clip(abs(normals[0] @ normals[1]), 0, 1))))
+    crease = np.cross(normals[0], normals[1])
+    if np.linalg.norm(crease) < 0.1:
+        return None
+    return (float(np.degrees(np.arccos(np.clip(abs(normals[0] @ normals[1]), 0, 1)))),
+            crease / np.linalg.norm(crease))

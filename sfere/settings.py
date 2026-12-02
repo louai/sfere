@@ -111,6 +111,12 @@ DEFAULTS: dict = {
         "ball_diameter_mm": 80.0,    # set by "measure the ball at the wall" (it also absorbs the tracker's
                                      # reading of the ball's size and an error in the distance above)
         "depth_smoothing_s": 0.15,   # the ball's distance changes this smoothly
+        # Whose eyes the picture is made for (sfere/projection/pov.py): "projector", "camera", or
+        # "custom" (needs the camera apart): an eye at pov_eye looking at pov_target, in the room
+        # as seen from the projector (m: x right, y up, z ahead); empty = the camera, the wall's middle
+        "pov": "projector",
+        "pov_eye": [],
+        "pov_target": [],
     },
     "ui": {
         # auto = on when a touch screen is connected: larger controls, finger scrolling, and

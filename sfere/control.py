@@ -465,6 +465,7 @@ class Commands:
                        camera_hfov_deg: float | None = None, ball_diameter_mm: float | None = None,
                        camera_distance_ft: float | None = None, camera_distance_in: float | None = None,
                        ball_diameter_in: float | None = None, units: str | None = None,
+                       pov: str | None = None, pov_eye: list | None = None, pov_target: list | None = None,
                        confirm: bool = False):
         """Front projection: run the automatic setup and change how the picture meets the wall."""
         app, proj = self.app, self.app.projection
@@ -489,6 +490,15 @@ class Commands:
             raise CommandError("action is one of status, setup, setup_lens, measure_ball, cancel, forget, forget_lens")
         if camera_apart is not None:
             cfg["camera_apart"] = bool(camera_apart)
+        if pov is not None:
+            if pov not in ("projector", "camera", "custom"):
+                raise CommandError("pov is 'projector', 'camera' or 'custom'")
+            cfg["pov"] = pov
+        for key, v in (("pov_eye", pov_eye), ("pov_target", pov_target)):
+            if v is not None:
+                if len(v) not in (0, 3):
+                    raise CommandError(f"{key} is [right, up, ahead] in meters from the projector, or [] for the default")
+                cfg[key] = [round(float(x), 3) for x in v]
         if units is not None:
             if units not in ("metric", "imperial"):
                 raise CommandError("units is 'metric' or 'imperial'")

@@ -10,7 +10,7 @@ from sfere.projection import Projection
 from sfere.projection.rig import RigError, intrinsics, pairs_json, solve
 from sfere.ballfilter import BallState
 
-from test_projection import World, run_setup
+from test_projection import World, gl, run_setup  # noqa: F401 (gl: a fixture)
 
 D = 2.5          # the corner's crease is this far in front of the projector
 
@@ -217,6 +217,24 @@ def test_two_setups_with_the_camera_moved(tmp_path, monkeypatch):
     msg = proj.measure_ball_at_wall(held)
     print(msg)
     assert s["projection"]["ball_diameter_mm"] == pytest.approx(80.0, rel=0.1)
+    # the picture made for the camera's eye: a straight line in it is straight to the camera
+    proj.cfg["pov"] = "camera"
+    assert proj.view is not None and not proj.view_error
+    pts = proj.view_to_proj(np.c_[np.linspace(0.15, 0.85, 25), np.full(25, 0.45)])
+    pts = pts[np.isfinite(pts).all(1)]
+    seen, _ = B.project(hit(P.C, P.rays(pts)))
+    assert len(pts) > 15 and _straightness(seen * B.size) < 0.004
+    # and for a spot in the room: the default eye is the camera's place
+    proj.cfg["pov"] = "custom"
+    eye, target = proj.eye_and_target()
+    assert np.allclose(eye, rig.camera_in_room) and proj.view is not None
+    proj.cfg["pov_eye"] = [1.0, 0.2, -1.5]
+    assert proj.view is not None and proj.status()["point_of_view"]["eye_m"] == [1.0, 0.2, -1.5]
+    # the ball through the view and the corner pin still lands on the canvas where the view puts it
+    sb = proj.ball_to_canvas(ball, P.size[0] / P.size[1])
+    v = proj.proj_to_view([proj.last_ball_proj])[0]
+    assert abs(sb.u - v[0]) < 1e-6 and abs(sb.v - (1 - v[1])) < 1e-6
+    proj.cfg["pov"] = "projector"
     # loading again finds both setups
     again = Projection(s)
     assert again.lens is not None and again.rig is not None
@@ -228,3 +246,67 @@ def test_lengths_in_feet_and_inches():
     assert length(0.965, "imperial") == "3 ft 2 in"
     assert length(0.08, "imperial", small=True) == "3.1 in (80 mm)"
     assert length(0.9, "metric") == "0.90 m" and length(0.08, small=True) == "80 mm"
+
+
+def _straightness(xy: np.ndarray) -> float:
+    """How far points stray from their best line, relative to its length."""
+    xy = xy[np.isfinite(xy).all(1)]
+    c = xy - xy.mean(0)
+    sv = np.linalg.svd(c, compute_uv=False)
+    return float(sv[1] / sv[0])
+
+
+def test_a_picture_made_for_an_eye_in_the_room():
+    """Lines straight in the picture made for an eye stay straight seen from that eye, though they
+    bend on the projector across the corner's crease."""
+    from sfere.projection import pov
+    P, A, B = make_rig()
+    rig = solve(cell_pairs(P, A, seed=1), cell_pairs(P, B, seed=2), B.size, P.size, 70.0,
+                float(np.linalg.norm(B.C)), 0.08)
+    # the room is level with the crease: here the projector's frame with y up
+    assert np.allclose(np.abs(rig.room_R @ rig.proj_R @ rig.crease), [0, 1, 0], atol=0.03)
+    eye = np.array([-1.6, -0.3, 0.4])                  # left of the projector, a little lower
+    target = pov.wall_center(rig)
+    view = pov.eye_view(rig, eye, target, P.size[0] / P.size[1])
+    R = pov.look(eye, target)
+    for line in (np.c_[np.linspace(0.3, 0.7, 30), np.full(30, 0.5)],         # inside what the eye sees lit
+                 np.c_[np.linspace(0.32, 0.68, 30), np.linspace(0.2, 0.8, 30)]):
+        p = pov.inverse(view, line)
+        assert np.isfinite(p).mean() > 0.8
+        X = hit(P.C, P.rays(np.nan_to_num(p, nan=0.5)))[np.isfinite(p).all(1)]
+        Q = (X * [1, -1, 1] - eye) @ R.T               # the true wall points, seen by the eye
+        seen = Q[:, :2] / Q[:, 2:3]
+        # how far from straight, as a share of the picture: within a few pixels of a 1920 wide one
+        scale = np.linalg.norm(seen[-1] - seen[0]) / np.linalg.norm(line[-1] - line[0])
+        c = seen - seen.mean(0)
+        off = np.abs(c @ np.linalg.svd(c)[2][1]).max() / scale
+        assert off < 0.004, off
+        assert _straightness(p) > 2 * _straightness(seen)     # on the projector they bend
+    # back and forth
+    q = np.array([[0.3, 0.4], [0.6, 0.55]])
+    assert np.allclose(pov.sample(view, pov.inverse(view, q)), q, atol=0.004)
+
+
+def test_output_draws_through_the_view(gl):
+    """The projector's picture through a view grid: a view that mirrors left and right shows the
+    test card mirrored; off the wall stays dark."""
+    from sfere.projection.output import ProjectorOutput
+    from test_projection import _read
+    size = (160, 90)
+    out = ProjectorOutput(gl)
+    target = gl.target(size, dtype="f1")
+    card = np.zeros((90, 160, 3), np.uint8)
+    card[:, :80] = 255                          # the picture's left half white
+    gw, gh = 32, 18
+    x, y = np.meshgrid((np.arange(gw) + 0.5) / gw, (np.arange(gh) + 0.5) / gh)
+    view = np.stack([1 - x, y, np.ones_like(x)], -1).astype(np.float32)
+    view[:, :4, 2] = 0                          # the projector's left edge isn't on the wall
+    target.use()
+    out.draw(size, None, source=1, card=card, view=view)
+    img = _read(gl, target).astype(int).sum(2)
+    assert img[45, 120] > 600 and img[45, 60] < 60       # mirrored: white on the right
+    assert img[45, 5] < 60                                 # off the wall: dark
+    target.use()
+    out.draw(size, None, source=1, card=card)
+    img = _read(gl, target).astype(int).sum(2)
+    assert img[45, 40] > 600 and img[45, 120] < 60

@@ -296,6 +296,16 @@ The camera can stand somewhere else, for example on a tripod a meter from a proj
 
 Both setups need a surface that isn't flat: the corner of a room, or a box or chair in front of the wall while setting up. sfere works out the camera's field of view itself (or enter it), and reports where it found the camera and the angle of the corner (about 90° means it all fits). The ball's distance from the camera comes from its apparent size, so keep the camera's resolution and zoom the same for both setups and the show.
 
+### Point of view
+
+On a corner or a curved surface a picture can only look undistorted from one place; from anywhere else its straight lines bend where the walls meet. **Point of view** in the Projection tab chooses that place:
+
+- **Projector**: the picture as the projector shows it (as before);
+- **Camera**: made for the camera's eye, using the setup's measurements alone;
+- **A spot in the room**: made for any eye, such as where the audience sits. This needs the wall in 3D, so the camera must have been set up apart from the projector (above). Two small maps show the room from above and from the side: the measured wall in blue, the projector, the camera in green, the eye in yellow and the point it looks at in orange. Drag the eye and the point, or type their positions (right, up and ahead of the projector). **Eye at the camera** and **Look at the wall's middle** put them back.
+
+The picture fills what the chosen eye sees of the projection, and the numbered corners then work as seen from there: a rectangle you pin looks like a rectangle from that eye.
+
 ### The picture on the wall
 
 The tab shows two views: **the projector's picture**, exactly what goes to the projector, and **what the camera sees**, with the projection's outline drawn on it.

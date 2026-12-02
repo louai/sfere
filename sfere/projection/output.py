@@ -20,7 +20,9 @@ uniform sampler2D masks;       // the user's masks: 1 = light, 0 = none (rows to
 uniform sampler2D overlay;     // guides for editing (RGBA, rows top first)
 uniform int source;            // 0 scene, 1 test card through the corner pin, 2 pattern, 3 solid color
 uniform vec3 solid;
-uniform mat3 warp_inv;         // projector -> picture, both x right, y down, 0..1
+uniform mat3 warp_inv;         // view -> picture, both x right, y down, 0..1
+uniform sampler2D view;        // projector -> view (rg) and on the wall (b), rows top first (pov.py)
+uniform float use_view;        // 0: the view is the projector's own
 uniform vec2 size;             // pixels
 uniform vec4 seg;              // ball mask from (x, y) to (z, w), projector coordinates
 uniform vec4 shape;            // radius px, feather px, amount 0..1, outline width px (0 = none)
@@ -72,7 +74,12 @@ void main() {
     vec2 p = vec2(uv.x, 1.0 - uv.y);
     if (source == 2) { color = vec4(texture(card, p).rgb, 1.0); return; }
     if (source == 3) { color = vec4(solid, 1.0); return; }
-    vec3 q = warp_inv * vec3(p, 1.0);
+    vec2 pv = p;
+    if (use_view > 0.5) {
+        vec3 g = texture(view, p).rgb;
+        pv = g.b > 0.5 ? g.rg : vec2(-10.0);
+    }
+    vec3 q = warp_inv * vec3(pv, 1.0);
     vec2 c = q.xy / q.z;
     vec3 col = vec3(0.0);
     if (q.z > 0.0 && c.x >= 0.0 && c.x <= 1.0 && c.y >= 0.0 && c.y <= 1.0)
@@ -153,7 +160,8 @@ class ProjectorOutput:
              card: np.ndarray | None = None, card_nearest: bool = False, warp_inv=np.eye(3), masks=None,
              mask_aspect: float = 16 / 9, allow: np.ndarray | None = None, overlay: np.ndarray | None = None,
              seg=(0, 0, 0, 0), shape=(0, 0, 0, 0),
-             guard=(), dim: float = 1.0, marker=(0, 0, 0, 0), mark_color=(1, 1, 1)) -> None:
+             guard=(), dim: float = 1.0, marker=(0, 0, 0, 0), mark_color=(1, 1, 1),
+             view: np.ndarray | None = None) -> None:
         """Into whatever framebuffer is bound, at `size` pixels."""
         u = {"source": int(source), "solid": tuple(float(x) for x in solid[:3]),
              "warp_inv": tuple(float(x) for x in np.asarray(warp_inv, np.float64).T.ravel()),
@@ -166,10 +174,28 @@ class ProjectorOutput:
         u["card"] = self._upload("card", card, card, card_nearest) if card is not None else self._white
         u["use_masks"] = 1.0 if masks or allow is not None else 0.0
         u["masks"] = self.masks_texture(masks or [], mask_aspect, allow) if u["use_masks"] else self._white
+        u["use_view"] = 1.0 if view is not None else 0.0
+        u["view"] = self._view_texture(view) if view is not None else self._white
         u["use_overlay"] = 1.0 if overlay is not None else 0.0
         u["overlay"] = self._upload("overlay", overlay, overlay) if overlay is not None else self._clear
         self.gl.ctx.disable(moderngl.BLEND)
         self.gl.draw_quad(self.prog, **u)
+
+    def _view_texture(self, grid: np.ndarray) -> moderngl.Texture:
+        tex = self._tex.get("view")
+        if tex is not None and self._keys.get("view") is grid:
+            return tex
+        h, w = grid.shape[:2]
+        if tex is None or tex.size != (w, h):
+            if tex is not None:
+                tex.release()
+            tex = self.gl.ctx.texture((w, h), 3, dtype="f4")
+            tex.repeat_x = tex.repeat_y = False
+            tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+            self._tex["view"] = tex
+        tex.write(np.ascontiguousarray(grid, np.float32).tobytes())
+        self._keys["view"] = grid
+        return tex
 
     def release(self):
         for t in self._tex.values():

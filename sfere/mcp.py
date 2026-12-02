@@ -164,13 +164,19 @@ TOOLS = [
      "distance from its size: 'measure_ball' while the ball is held against the wall sets ball_diameter_mm. "
      "camera_hfov_deg 0 = worked out. 'forget_lens' drops the setup near the lens. Lengths may be given in feet "
      "and inches instead: camera_distance_ft and camera_distance_in (added, e.g. 3 and 2 for 3'2\"), "
-     "ball_diameter_in; units ('metric' or 'imperial') sets how the app shows them.",
+     "ball_diameter_in; units ('metric' or 'imperial') sets how the app shows them. pov: whose eyes the picture is "
+     "made for on a corner or curve: 'projector', 'camera', or 'custom' (needs the camera apart and both setups) "
+     "with pov_eye and pov_target as [right, up, ahead] in meters in the room as seen from the projector ([] = the "
+     "camera's place / the wall's middle); the corners then work as seen from that eye.",
      _obj({"action": {"type": "string", "enum": ["status", "setup", "setup_lens", "measure_ball", "cancel", "forget",
                                                  "forget_lens"], "default": "status"},
            "camera_apart": {"type": "boolean"}, "camera_distance_m": {"type": "number"},
            "camera_hfov_deg": {"type": "number"}, "ball_diameter_mm": {"type": "number"},
            "camera_distance_ft": {"type": "number"}, "camera_distance_in": {"type": "number"},
            "ball_diameter_in": {"type": "number"}, "units": {"type": "string", "enum": ["metric", "imperial"]},
+           "pov": {"type": "string", "enum": ["projector", "camera", "custom"]},
+           "pov_eye": {"type": "array", "items": {"type": "number"}},
+           "pov_target": {"type": "array", "items": {"type": "number"}},
            "enabled": {"type": "boolean"}, "ball_mask": {"type": "boolean"}, "mask_size": {"type": "number"},
            "nudge_disc_px": {"type": "array", "items": {"type": "number"}},
            "reset_disc_offset": {"type": "boolean"}, "latency_adjust_ms": {"type": "number"},

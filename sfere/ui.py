@@ -521,6 +521,7 @@ class Panels:
                            "on the wall while this tab is open")
         self._proj_views()
         self._proj_surfaces()
+        self._proj_pov()
         self._proj_picture()
         self._proj_ball()
         self._proj_colors()
@@ -674,8 +675,10 @@ class Panels:
             poly = np.asarray(poly, np.float64)
             t = np.linspace(0, 1, n, endpoint=False)[:, None]
             return np.concatenate([a + (b - a) * t for a, b in zip(poly, np.roll(poly, -1, 0))])
-        corners = proj.corners
-        handles = scr(corners)
+        corners = proj.corners          # in the chosen eye's picture plane (the projector's own by default)
+        handle_pts = proj.view_to_proj(corners)
+        handles = [im.ImVec2(-1e5, -1e5) if not np.isfinite(q).all() else h
+                   for q, h in zip(handle_pts, scr(np.nan_to_num(handle_pts, nan=0.0)))]
         if camera:      # the camera view draws its own guides (the projector's preview has them baked in)
             white, orange, yellow = (im.get_color_u32((1, 1, 1, 0.9)), im.get_color_u32((1, 0.55, 0.15, 1)),
                                      im.get_color_u32((1, 0.85, 0.2, 1)))
@@ -684,7 +687,12 @@ class Panels:
             frame = np.c_[app.engine.frame_to_view(frame[:, 0], frame[:, 1])]
             dl.add_polyline([im.ImVec2(p0.x + x * w, p0.y + y * h) for x, y in frame],
                             im.get_color_u32((0.6, 0.6, 1, 0.8)), 1.0, closed)
-            dl.add_polyline(scr(edges(corners)), white, 1.5, closed)
+            edge = edges(corners, 24)
+            edge = proj.view_to_proj(np.vstack([edge, edge[:1]]))
+            for run in np.split(edge, np.flatnonzero(~np.isfinite(edge).all(1))):
+                run = run[np.isfinite(run).all(1)]
+                if len(run) > 1:
+                    dl.add_polyline(scr(run), white, 1.5, 0)
             for poly in proj.cfg.get("masks") or []:
                 dl.add_polyline(scr(edges(poly)), orange, 1.5, closed)
             blue = im.get_color_u32((0.47, 0.67, 1, 0.9))
@@ -718,12 +726,156 @@ class Panels:
                     self.proj_drag = (name, i)
                     proj.selected = i
         if active and self.proj_drag and self.proj_drag[0] == name:
-            proj.set_corner(self.proj_drag[1], to_proj(nx, ny))
+            proj.set_corner(self.proj_drag[1], proj.proj_to_view(to_proj(nx, ny))[0])
         if released:
             press = self.proj_press
             if self.mask_drawing and press and press[0] == name and np.hypot((nx - press[1]) * w, (ny - press[2]) * h) < 6:
                 proj.draft = proj.draft + [list(to_proj(nx, ny))]
             self.proj_drag = self.proj_press = None
+
+    def _proj_pov(self):
+        """Whose eyes the picture is made for: the projector's, the camera's, or anyone's in the room
+        (sfere/projection/pov.py), with a plan and a side view of the room to place that eye."""
+        im, app = self.imgui, self.app
+        proj, cfg = app.projection, app.projection.cfg
+        im.separator_text("Point of view")
+        self._hint("On a corner or a curve the picture looks undistorted from one place only. Make it for the "
+                   "projector, for the camera, or for any spot in the room, such as where the audience sits. The "
+                   "corners below then work as seen from there.")
+        mode = cfg.get("pov", "projector")
+        for i, (key, label) in enumerate((("projector", "Projector"), ("camera", "Camera"), ("custom", "A spot in the room"))):
+            if i:
+                im.same_line()
+            if im.radio_button(f"{label}##pov", mode == key):
+                cfg["pov"] = key
+        mode = cfg.get("pov", "projector")
+        if mode != "projector":
+            proj.view                       # works out the view, and any problem with it
+            if proj.view_error:
+                im.push_style_color(im.Col_.text, (1, 0.6, 0.3, 1))
+                im.text_wrapped(f"Not available: {proj.view_error}. The projector's own view is used meanwhile.")
+                im.pop_style_color()
+            elif not proj.calibrated:
+                im.text_disabled("Run the automatic setup first.")
+        if mode != "custom":
+            return
+        et = proj.eye_and_target()
+        if et is None:
+            return
+        rig = proj.rig
+        eye, target = et
+        units = cfg.get("units", "metric")
+        if im.button("Eye at the camera"):
+            cfg["pov_eye"] = []
+        im.same_line()
+        if im.button("Eye at the projector"):
+            cfg["pov_eye"] = [0.0, 0.0, 0.0]
+        im.same_line()
+        if im.button("Look at the wall's middle"):
+            cfg["pov_target"] = []
+        k = 1.0 if units != "imperial" else 1 / 0.3048
+        unit = "m" if units != "imperial" else "ft"
+        im.set_next_item_width(min(self.px(360), im.get_content_region_avail().x * 0.6))
+        ch, v = im.input_float3(f"Eye: right, up, ahead ({unit})", [float(x * k) for x in eye], "%.2f")
+        if ch:
+            cfg["pov_eye"] = [round(float(x) / k, 3) for x in v]
+        im.set_next_item_width(min(self.px(360), im.get_content_region_avail().x * 0.6))
+        ch, v = im.input_float3(f"Looking at ({unit})", [float(x * k) for x in target], "%.2f")
+        if ch:
+            cfg["pov_target"] = [round(float(x) / k, 3) for x in v]
+        # the room, from above and from the side
+        wall = rig.to_room(rig.surface[::3, ::3].reshape(-1, 3))
+        wall = wall[np.isfinite(wall).all(1)]
+        cam = rig.camera_in_room
+        known = np.vstack([wall, [[0, 0, 0]], cam[None]])
+        lo, hi = known.min(0) - 1.0, known.max(0) + 0.5
+        lo[2] = min(lo[2], -2.0)                    # room behind the projector for an audience
+        avail = im.get_content_region_avail().x
+        gap = im.get_style().item_spacing.x
+        w = min(self.px(420), (avail - gap) / 2 if avail > self.px(560) else avail)
+        im.begin_group()
+        im.text_disabled("From above (the wall at the top)")
+        self._room_view("plan", w, wall, cam, eye, target, lo, hi, (0, 2), units)
+        im.end_group()
+        if avail > self.px(560):
+            im.same_line()
+        im.begin_group()
+        im.text_disabled("From the side (the wall at the right)")
+        self._room_view("side", w, wall, cam, eye, target, lo, hi, (2, 1), units)
+        im.end_group()
+        self._hint("Drag the yellow eye, and the orange point it looks at. The picture fills what that eye sees of "
+                   "the projection.")
+
+    def _room_view(self, name, w, wall, cam, eye, target, lo, hi, axes, units):
+        """One view of the room: axes (horizontal, vertical) as room axes (0 x right, 1 up, 2 ahead).
+        From above: x across, ahead up the screen. From the side: ahead across, up up the screen."""
+        im, cfg = self.imgui, self.app.projection.cfg
+        a, b = axes
+        span = np.array([hi[a] - lo[a], hi[b] - lo[b]])
+        h = w * min(1.2, max(0.5, span[1] / span[0]))
+        s = min(w / span[0], h / span[1])
+        p0 = im.get_cursor_screen_pos()
+        ox = p0.x + (w - span[0] * s) / 2
+        oy = p0.y + (h + span[1] * s) / 2
+
+        def scr(P):
+            P = np.asarray(P, np.float64).reshape(-1, 3)
+            return [im.ImVec2(ox + (q[a] - lo[a]) * s, oy - (q[b] - lo[b]) * s) for q in P]
+
+        def room(x, y, keep):
+            q = np.array(keep, np.float64)
+            q[a] = lo[a] + (x - ox) / s
+            q[b] = lo[b] + (oy - y) / s
+            return q
+        im.invisible_button(f"##room{name}", (w, h))
+        activated, active = im.is_item_activated(), im.is_item_active()
+        dl = im.get_window_draw_list()
+        dl.add_rect_filled(p0, im.ImVec2(p0.x + w, p0.y + h), im.get_color_u32((0.1, 0.1, 0.13, 1)), 4.0)
+        # a 1 m (or 1 ft) grid
+        step = 1.0 if units != "imperial" else 0.3048 * 3
+        grid = im.get_color_u32((1, 1, 1, 0.06))
+        for gx in np.arange(np.ceil(lo[a] / step) * step, hi[a], step):
+            q = scr([[gx if a == 0 else 0, gx if a == 1 else 0, gx if a == 2 else 0]])[0]
+            dl.add_line(im.ImVec2(q.x, p0.y), im.ImVec2(q.x, p0.y + h), grid)
+        for gy in np.arange(np.ceil(lo[b] / step) * step, hi[b], step):
+            q = scr([[gy if b == 0 else 0, gy if b == 1 else 0, gy if b == 2 else 0]])[0]
+            dl.add_line(im.ImVec2(p0.x, q.y), im.ImVec2(p0.x + w, q.y), grid)
+        blue = im.get_color_u32((0.47, 0.67, 1, 0.8))
+        for q in scr(wall):
+            dl.add_circle_filled(q, 1.5, blue)
+        # the projector and its beam, the camera
+        pj = scr([[0, 0, 0]])[0]
+        if len(wall):
+            far = wall[np.argsort(wall[:, a])[[0, -1]]]
+            beam = im.get_color_u32((1, 1, 1, 0.15))
+            for q in scr(far):
+                dl.add_line(pj, q, beam)
+        white = im.get_color_u32((1, 1, 1, 0.9))
+        dl.add_rect_filled(im.ImVec2(pj.x - 6, pj.y - 4), im.ImVec2(pj.x + 6, pj.y + 4), white, 1.0)
+        dl.add_text(im.ImVec2(pj.x + 8, pj.y), white, "projector")
+        green = im.get_color_u32((0.4, 0.9, 0.5, 1))
+        cq = scr(cam)[0]
+        dl.add_circle_filled(cq, 4.0, green)
+        dl.add_text(im.ImVec2(cq.x + 6, cq.y), green, "camera")
+        # the eye, its sight line, and what it looks at
+        yellow, orange = im.get_color_u32((1, 0.85, 0.2, 1)), im.get_color_u32((1, 0.55, 0.15, 1))
+        eq, tq = scr(eye)[0], scr(target)[0]
+        dl.add_line(eq, tq, im.get_color_u32((1, 0.85, 0.2, 0.5)), 1.5)
+        dl.add_circle_filled(eq, self.px(6), yellow)
+        dl.add_text(im.ImVec2(eq.x + 8, eq.y - 6), yellow, "eye")
+        dl.add_line(im.ImVec2(tq.x - 6, tq.y), im.ImVec2(tq.x + 6, tq.y), orange, 2.0)
+        dl.add_line(im.ImVec2(tq.x, tq.y - 6), im.ImVec2(tq.x, tq.y + 6), orange, 2.0)
+        mp = im.get_mouse_pos()
+        if activated:
+            de, dt = np.hypot(eq.x - mp.x, eq.y - mp.y), np.hypot(tq.x - mp.x, tq.y - mp.y)
+            self._gesture = "control"
+            self.room_drag = (name, "eye" if de <= dt else "target") if min(de, dt) < self.px(18) else None
+        if active and getattr(self, "room_drag", None) and self.room_drag[0] == name:
+            which = self.room_drag[1]
+            q = room(mp.x, mp.y, eye if which == "eye" else target)
+            cfg["pov_eye" if which == "eye" else "pov_target"] = [round(float(x), 3) for x in q]
+        if im.is_item_deactivated():
+            self.room_drag = None
 
     def _proj_surfaces(self):
         """The surfaces the setup found (a corner's walls, a curved object) and where light may go."""

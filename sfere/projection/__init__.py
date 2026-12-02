@@ -27,6 +27,7 @@ from ..fx.base import ScreenBall
 from .calibrate import Calibrator
 from .colors import ColorModel, avoid, default_bands
 from .mapping import Mapping, _unpack, apply_h, convex_quad, corner_pin
+from . import pov
 from .rig import Rig, RigError, solve as solve_rig
 from .patterns import test_card
 
@@ -90,6 +91,9 @@ class Projection:
         self.rig_error = ""
         self._depth = None              # the ball's distance from the camera (m), smoothed; camera apart
         self._depth_t = 0.0
+        self._view_key = None
+        self._view = None
+        self.view_error = ""
         self._card = None
         self._guide_key = None
         self._guide_img = None
@@ -383,6 +387,58 @@ class Projection:
         u = self.cfg.get("units", "metric")
         return f"The ball measures {length(diameter, u, small=True)} across, {length(d, u)} from the camera"
 
+    # ------------------------------------------------------------------ point of view (pov.py)
+    def eye_and_target(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """The custom eye and what it looks at, in the room (m); defaults: the camera, the wall's middle."""
+        rig = self.rig
+        if rig is None or rig.surface is None:
+            return None
+        eye, target = self.cfg.get("pov_eye") or [], self.cfg.get("pov_target") or []
+        eye = np.asarray(eye, np.float64) if len(eye) == 3 else rig.camera_in_room
+        target = np.asarray(target, np.float64) if len(target) == 3 else pov.wall_center(rig)
+        return eye, target
+
+    @property
+    def view(self) -> np.ndarray | None:
+        """The grid from the projector's frame to the picture as the chosen eye sees it, or None for
+        the projector's own (pov.py)."""
+        mode = self.cfg.get("pov", "projector")
+        if mode == "projector" or not self.calibrated:
+            self.view_error = ""
+            return None
+        m = self.mapping
+        aspect = m.proj_size[0] / m.proj_size[1]
+        if mode == "camera":
+            key = ("camera", id(m), id((self.surface or {}).get("labels")))
+        else:
+            et = self.eye_and_target()
+            key = ("custom", None if et is None else (tuple(et[0].round(4)), tuple(et[1].round(4))), id(self._rig))
+        if key == self._view_key:
+            return self._view
+        self._view_key, self._view, self.view_error = key, None, ""
+        if mode == "camera":
+            self._view = pov.camera_view(m, (self.surface or {}).get("labels"), aspect)
+        elif key[1] is None:
+            self.view_error = ("an eye anywhere in the room needs the camera apart from the projector and both "
+                               "setups" + (f" ({self.rig_error})" if self.rig_error else ""))
+        else:
+            self._view = pov.eye_view(self._rig, *self.eye_and_target(), aspect)
+            if self._view is None:
+                self.view_error = "from there the eye sees none of the projection"
+        self._guide_key = None
+        return self._view
+
+    def proj_to_view(self, p) -> np.ndarray:
+        """Projector points -> the chosen eye's picture plane (where the corner pin works)."""
+        v = self.view
+        p = np.asarray(p, np.float64).reshape(-1, 2)
+        return p if v is None else pov.sample(v, p)
+
+    def view_to_proj(self, q) -> np.ndarray:
+        v = self.view
+        q = np.asarray(q, np.float64).reshape(-1, 2)
+        return q if v is None else pov.inverse(v, q)
+
     # ------------------------------------------------------------------ the ball
     def proj_point(self, cam_xy) -> np.ndarray:
         """Camera -> projector, plus the nudge that puts the disc on the ball (through the wall)."""
@@ -399,7 +455,7 @@ class Projection:
         rx, ry, dt = b.r, b.r * cw / ch, 0.05
         pts = np.array([c, c + (rx, 0), c - (rx, 0), c + (0, ry), c - (0, ry), c + (b.vx * dt, b.vy * dt)])
         p = self._place(pts, b)
-        q = apply_h(self.warp_inv, p)
+        q = apply_h(self.warp_inv, self.proj_to_view(p))
         s = np.c_[q[:, 0] * aspect, 1.0 - q[:, 1]]
         r = 0.25 * (np.hypot(*(s[1] - s[2])) + np.hypot(*(s[3] - s[4])))
         vel = (s[5] - s[0]) / dt
@@ -522,8 +578,9 @@ class Projection:
         """RGBA guides in the projector's frame: the picture's outline and numbered corners, the masks'
         outlines, a mask being drawn. Rebuilt only when something changes."""
         labels = (self.surface or {}).get("labels")
+        view = self.view
         key = (round(aspect, 4), repr(self.corners.round(5).tolist()), repr(self.cfg.get("masks")), repr(self.draft),
-               self.selected, id(labels))
+               self.selected, id(labels), id(view))
         if key == self._guide_key and self._guide_img is not None:
             return self._guide_img
         w = GUIDE_WIDTH
@@ -543,8 +600,20 @@ class Projection:
             c = contour.mean(0)
             cv2.putText(img, f"S{face}", px(c), cv2.FONT_HERSHEY_SIMPLEX, h / 400, (120, 170, 255, 255), th, cv2.LINE_AA)
         c = self.corners
-        cv2.polylines(img, [np.round(c * k).astype(np.int32)], True, (255, 255, 255, 220), th, cv2.LINE_AA)
+        if view is None:
+            cv2.polylines(img, [np.round(c * k).astype(np.int32)], True, (255, 255, 255, 220), th, cv2.LINE_AA)
+        else:       # the picture's outline is straight for the chosen eye, so bends on the wall
+            t = np.linspace(0, 1, 24, endpoint=False)[:, None]
+            edge = self.view_to_proj(np.concatenate([a + (b - a) * t for a, b in zip(c, np.roll(c, -1, 0))]))
+            for run in np.split(edge, np.flatnonzero(~np.isfinite(edge).all(1))):
+                run = run[np.isfinite(run).all(1)]
+                if len(run) > 1:
+                    cv2.polylines(img, [np.round(run * k).astype(np.int32)], False, (255, 255, 255, 220), th,
+                                  cv2.LINE_AA)
+            c = self.view_to_proj(c)
         for i, p in enumerate(c):
+            if not np.isfinite(p).all():
+                continue
             on = i == self.selected
             cv2.circle(img, px(p), h // 40, (255, 220, 60, 255) if on else (255, 255, 255, 255), th + (2 if on else 0),
                        cv2.LINE_AA)
@@ -629,4 +698,12 @@ class Projection:
             out["ball_mask"] = {"from": [round(float(x), 4) for x in a], "to": [round(float(x), 4) for x in b],
                                 "radius": round(float(r), 4)}
         out["dim"] = round(self.dim, 2)
+        mode = self.cfg.get("pov", "projector")
+        out["point_of_view"] = {"pov": mode, "problem": (self.view is None and mode != "projector" and self.view_error)
+                                or None}
+        et = self.eye_and_target() if mode == "custom" else None
+        if et is not None:
+            out["point_of_view"].update(eye_m=[round(float(v), 3) for v in et[0]],
+                                        looking_at_m=[round(float(v), 3) for v in et[1]],
+                                        camera_m=[round(float(v), 3) for v in self.rig.camera_in_room])
         return out
