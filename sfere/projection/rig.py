@@ -225,14 +225,17 @@ def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline
         raise RigError("seen from both places the projection lines up like one flat wall, so the camera's position "
                        "can't be worked out: aim at a corner, or stand something (a box, a chair) in front of the "
                        "wall during both setups")
-    if not hfov_deg:
-        hfov_deg = _find_hfov(px_a, px_b, cam_size)
-    K = intrinsics(cam_size, hfov_deg)
+    # each setup's own field of view: the camera's zoom may differ between them
+    hfov_lens, hfov_deg = _find_hfovs(px_a, px_b, cam_size, hfov_deg or None)
+    K_lens, K = intrinsics(cam_size, hfov_lens), intrinsics(cam_size, hfov_deg)
     f = K[0, 0]
-    rel = _relative(K, px_a, px_b, cam_size)
+    rel = _relative(K_lens, K, px_a, px_b, cam_size)
     if rel is None:
         raise RigError("the two setups don't fit together")
     R, t, inl, good, nA, nB, _ = rel
+    if inl.mean() < 0.5:     # a rig from a few of the points would cover a sliver of the wall
+        raise RigError(f"only {inl.mean():.0%} of the points from the two setups fit together: did the camera move "
+                       "during one of them?")
     if good.mean() < 0.6:
         raise RigError("the camera's two positions can't be worked out: did both setups see the same projection?")
     t = t.ravel()
@@ -292,7 +295,8 @@ def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline
     Rp = Rp / np.linalg.det(Rp) ** (1 / 3)
     rel = Rp @ (cb - cp)
     hfov_p = float(np.degrees(2 * np.arctan(proj_size[0] / 2 / Kp[0, 0] * Kp[2, 2])))
-    report = {"points": int(len(XA)), "camera_hfov_deg": round(float(hfov_deg), 1), "camera_residual_px": round(float(np.median(cam_res)), 2),
+    report = {"points": int(len(XA)), "camera_hfov_deg": round(float(hfov_deg), 1),
+              "lens_setup_hfov_deg": round(float(hfov_lens), 1), "camera_residual_px": round(float(np.median(cam_res)), 2),
               "projector_residual_px": round(float(np.median(proj_res)), 2),
               "camera_from_projector_m": [round(float(v), 3) for v in rel],
               "projector_hfov_deg": round(abs(hfov_p), 1),
@@ -334,11 +338,11 @@ def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline
     return Rig(K, R, t, M, proj_size, wall, ball_diameter_m, cam_size, report, surface, crease)
 
 
-def _relative(K, px_a, px_b, cam_size):
+def _relative(KA, KB, px_a, px_b, cam_size):
     """The second camera position relative to the first (rotation, unit translation) and how well
     the points fit it (median Sampson error, camera pixels)."""
-    f = K[0, 0]
-    nA, nB = _rays(K, px_a / cam_size, cam_size), _rays(K, px_b / cam_size, cam_size)
+    f = KB[0, 0]
+    nA, nB = _rays(KA, px_a / cam_size, cam_size), _rays(KB, px_b / cam_size, cam_size)
     pick = np.random.default_rng(0).choice(len(nA), min(len(nA), 1500), replace=False)
     E, _ = cv2.findEssentialMat(nA[pick], nB[pick], np.eye(3), cv2.RANSAC, 0.999, 1.5 / f)
     if E is None or E.shape != (3, 3):
@@ -355,21 +359,40 @@ def _relative(K, px_a, px_b, cam_size):
     return R, t, inl, pose_inl.ravel() > 0, nA, nB, err
 
 
-def _find_hfov(px_a, px_b, cam_size) -> float:
-    """The camera's horizontal field of view: the one with which the two views fit best."""
-    def cost(h):
-        r = _relative(intrinsics(cam_size, h), px_a, px_b, cam_size)
-        return np.inf if r is None else r[6]
-    grid = np.arange(45.0, 100.1, 5.0)
-    best = float(grid[np.argmin([cost(h) for h in grid])])
-    lo, hi = best - 5.0, best + 5.0
-    for _ in range(8):                                  # golden section around the best
-        m1, m2 = hi - 0.618 * (hi - lo), lo + 0.618 * (hi - lo)
-        if cost(m1) < cost(m2):
-            hi = m2
-        else:
-            lo = m1
-    return round((lo + hi) / 2, 1)
+def _find_hfovs(px_a, px_b, cam_size, hfov_b: float | None = None) -> tuple[float, float]:
+    """The camera's horizontal field of view in each setup (its zoom may have changed between
+    them): those for which the two views' fundamental matrix becomes an essential one (two equal
+    singular values), the image's center taken as the lens's. hfov_b: the second's, if known."""
+    F, m = cv2.findFundamentalMat(px_a, px_b, cv2.FM_RANSAC, 1.0, 0.999)
+    if F is None or F.shape != (3, 3):
+        return 70.0, hfov_b or 70.0
+    m = m.ravel() > 0
+    F, _ = cv2.findFundamentalMat(px_a[m], px_b[m], cv2.FM_8POINT)
+    w, h = cam_size
+
+    def cost(ha, hb):
+        fa = (w / 2) / np.tan(np.radians(ha) / 2)
+        fb = (w / 2) / np.tan(np.radians(hb) / 2)
+        KA = np.zeros((*fa.shape, 3, 3))
+        KA[..., 0, 0] = KA[..., 1, 1] = fa
+        KA[..., 0, 2], KA[..., 1, 2], KA[..., 2, 2] = w / 2, h / 2, 1.0
+        KB = np.zeros_like(KA)
+        KB[..., 0, 0] = KB[..., 1, 1] = fb
+        KB[..., 0, 2], KB[..., 1, 2], KB[..., 2, 2] = w / 2, h / 2, 1.0
+        sv = np.linalg.svd(np.swapaxes(KB, -1, -2) @ F @ KA, compute_uv=False)
+        return (sv[..., 0] - sv[..., 1]) / (sv[..., 0] + sv[..., 1])
+    lo, hi, step = 30.0, 110.0, 2.0
+    best = (70.0, hfov_b or 70.0)
+    for _ in range(3):                                  # coarse to fine
+        ga = np.arange(lo, hi + 1e-6, step)
+        gb = np.array([hfov_b]) if hfov_b else ga
+        A, B = np.meshgrid(ga, gb, indexing="ij")
+        c = cost(A, B)
+        i = np.unravel_index(np.argmin(c), c.shape)
+        best = (float(A[i]), float(B[i]))
+        lo, hi = min(best) - 2 * step, max(best) + 2 * step
+        step /= 8
+    return round(best[0], 1), round(best[1], 1)
 
 
 def _sampson(E, a, b) -> np.ndarray:

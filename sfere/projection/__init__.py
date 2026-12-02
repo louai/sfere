@@ -340,6 +340,10 @@ class Projection:
                 f"{r['camera_residual_px']:.1f} camera and {r['projector_residual_px']:.1f} projector pixels")
         if "corner_angle_deg" in r:
             text += f"; the corner measures {r['corner_angle_deg']:.0f}°"
+        lens_fov = r.get("lens_setup_hfov_deg", r["camera_hfov_deg"])
+        if abs(lens_fov - r["camera_hfov_deg"]) > 2:
+            text += (f". The camera was zoomed differently for the setup near the lens ({lens_fov:.0f}° across): "
+                     "that's fine, each setup's was measured")
         return text
 
     def _ball_depth(self, ball) -> float | None:

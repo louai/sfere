@@ -519,7 +519,7 @@ class App:
         ctl = eng.controls if eng.controls and eng.controls.available else None
         info = {k: cam.get(k) for k in ("exposure", "gain", "width", "height")}
         if ctl:
-            info.update(ctl.get(["exposure_time_absolute", "gain", "white_balance_temperature"]))
+            info.update(ctl.get(["exposure_time_absolute", "gain", "white_balance_temperature", "zoom_absolute"]))
 
         def get_exposure():
             v = ctl.get(["exposure_time_absolute", "gain"])
