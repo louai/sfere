@@ -44,6 +44,20 @@ def lens_path():
     return settings_mod.PATH.parent / "projection-lens.json"
 
 
+M_PER_IN = 0.0254
+
+
+def length(m: float, units: str = "metric", small: bool = False) -> str:
+    """A length for people: meters (millimeters when small), or feet and inches."""
+    if units != "imperial":
+        return f"{m * 1000:.0f} mm" if small else f"{m:.2f} m"
+    inches = m / M_PER_IN
+    if small or abs(inches) < 12:
+        return f"{inches:.1f} in"
+    ft, rest = divmod(round(abs(inches)), 12)
+    return f"{'-' if inches < 0 else ''}{ft} ft {rest} in"
+
+
 class Projection:
     def __init__(self, settings: dict, save: bool = True):
         self.settings = settings
@@ -308,13 +322,14 @@ class Projection:
         rig = self.rig
         if rig is None:
             return self.rig_error
-        r = rig.report
+        r, u = rig.report, self.cfg.get("units", "metric")
         x, y, z = r["camera_from_projector_m"]
-        side = f"{abs(x):.2f} m {'right' if x > 0 else 'left'}"
-        up = f"{abs(y):.2f} m {'below' if y > 0 else 'above'}"
-        ahead = f"{abs(z):.2f} m {'in front' if z > 0 else 'behind'}"
+        side = f"{length(abs(x), u)} {'right' if x > 0 else 'left'}"
+        up = f"{length(abs(y), u)} {'below' if y > 0 else 'above'}"
+        ahead = f"{length(abs(z), u)} {'in front' if z > 0 else 'behind'}"
+        near, far = r["wall_distance_m"]
         text = (f"The camera is {side}, {up} and {ahead} of the projector (seen from the projector); the wall is "
-                f"{r['wall_distance_m'][0]:.1f} to {r['wall_distance_m'][1]:.1f} m from the camera. Camera field of "
+                f"{length(near, u)} to {length(far, u)} from the camera. Camera field of "
                 f"view {r['camera_hfov_deg']:.0f}°, projector {r['projector_hfov_deg']:.0f}°; the views fit within "
                 f"{r['camera_residual_px']:.1f} camera and {r['projector_residual_px']:.1f} projector pixels")
         if "corner_angle_deg" in r:
@@ -363,7 +378,8 @@ class Projection:
         # (d - radius): the ball's center is a radius out from the wall; refine with the new radius
         diameter = 2 * ball.r * rig.cam_size[0] * (d - diameter / 2) / rig.K[0, 0]
         self.cfg["ball_diameter_mm"] = round(diameter * 1000, 1)
-        return f"The ball measures {diameter * 1000:.0f} mm across, {d:.2f} m from the camera"
+        u = self.cfg.get("units", "metric")
+        return f"The ball measures {length(diameter, u, small=True)} across, {length(d, u)} from the camera"
 
     # ------------------------------------------------------------------ the ball
     def proj_point(self, cam_xy) -> np.ndarray:

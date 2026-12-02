@@ -15,6 +15,7 @@ import numpy as np
 
 from .audio.sources import DEFAULT_MONITOR, FileSource, list_sources
 from .camera import camera_controls_from_settings
+from .projection import M_PER_IN, length
 from .fx.builtin import BUILTIN
 from .fx.shaders import ShaderEffect
 from .render.post import DEFAULT_POST
@@ -559,15 +560,40 @@ class Panels:
         self._hint("2. Put the camera at its place (it must still see the projection) and run the automatic "
                    "setup above. Again whenever the camera moves. Both need a surface that isn't flat, like the "
                    "corner of a room, or a box in front of the wall.")
+        imperial = cfg.get("units", "metric") == "imperial"
+        im.text("Units:")
+        im.same_line()
+        if im.radio_button("meters", not imperial):
+            cfg["units"] = "metric"
+        im.same_line()
+        if im.radio_button("feet and inches", imperial):
+            cfg["units"] = "imperial"
+        imperial = cfg.get("units") == "imperial"
+        dist = float(cfg.get("camera_distance_m", 0.9))
+        if imperial:
+            inches = dist / M_PER_IN
+            ft, rest = int(inches // 12), inches - 12 * int(inches // 12)
+            im.set_next_item_width(self.px(110))
+            ch1, ft = im.input_int("ft##camdist", ft, 1, 1)
+            im.same_line()
+            im.set_next_item_width(self.px(130))
+            ch2, rest = im.input_float("in: camera to the projector's lens", rest, 1.0, 3.0, "%.1f")
+            if ch1 or ch2:
+                cfg["camera_distance_m"] = round(min(max((max(ft, 0) * 12 + rest) * M_PER_IN, 0.05), 20.0), 4)
+        else:
+            im.set_next_item_width(self.px(160))
+            ch, v = im.input_float("Camera to the projector's lens (m)", dist, 0.05, 0.25, "%.2f")
+            if ch:
+                cfg["camera_distance_m"] = min(max(v, 0.05), 20.0)
         im.set_next_item_width(self.px(160))
-        ch, v = im.input_float("Camera to the projector's lens (m)", float(cfg.get("camera_distance_m", 0.9)), 0.05,
-                               0.25, "%.2f")
+        mm = float(cfg.get("ball_diameter_mm", 80.0))
+        if imperial:
+            ch, v = im.input_float("The ball's diameter (in)", mm / 25.4, 0.05, 0.25, "%.2f")
+            v *= 25.4
+        else:
+            ch, v = im.input_float("The ball's diameter (mm)", mm, 1.0, 5.0, "%.0f")
         if ch:
-            cfg["camera_distance_m"] = min(max(v, 0.05), 20.0)
-        im.set_next_item_width(self.px(160))
-        ch, v = im.input_float("The ball's diameter (mm)", float(cfg.get("ball_diameter_mm", 80.0)), 1.0, 5.0, "%.0f")
-        if ch:
-            cfg["ball_diameter_mm"] = min(max(v, 10.0), 500.0)
+            cfg["ball_diameter_mm"] = round(min(max(v, 10.0), 500.0), 1)
         im.same_line()
         im.begin_disabled(proj.rig is None)
         if im.button("Measure it at the wall"):
@@ -586,7 +612,7 @@ class Panels:
         if proj.rig is not None:
             im.text_wrapped(text)
             if proj._depth:
-                im.text_disabled(f"The ball is {proj._depth:.2f} m from the camera")
+                im.text_disabled(f"The ball is {length(proj._depth, cfg.get('units', 'metric'))} from the camera")
         elif text and proj.calibrated:
             im.push_style_color(im.Col_.text, (1, 0.6, 0.3, 1))
             im.text_wrapped(f"Not in 3D yet: {text}. The ball is placed through the wall until then.")

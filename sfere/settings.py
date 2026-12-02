@@ -106,6 +106,7 @@ DEFAULTS: dict = {
         # one from the camera's place, put both in 3D, and the ball's distance comes from its size
         "camera_apart": False,
         "camera_distance_m": 0.9,    # from the camera to the projector's lens, measured
+        "units": "metric",           # lengths shown and entered in "metric" or "imperial" (feet and inches)
         "camera_hfov_deg": 0.0,      # the camera's horizontal field of view; 0 = worked out by the setup
         "ball_diameter_mm": 80.0,    # set by "measure the ball at the wall" (it also absorbs the tracker's
                                      # reading of the ball's size and an error in the distance above)

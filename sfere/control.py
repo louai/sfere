@@ -463,6 +463,8 @@ class Commands:
                        test: str | None = None, guides: bool | None = None, light=None,
                        camera_apart: bool | None = None, camera_distance_m: float | None = None,
                        camera_hfov_deg: float | None = None, ball_diameter_mm: float | None = None,
+                       camera_distance_ft: float | None = None, camera_distance_in: float | None = None,
+                       ball_diameter_in: float | None = None, units: str | None = None,
                        confirm: bool = False):
         """Front projection: run the automatic setup and change how the picture meets the wall."""
         app, proj = self.app, self.app.projection
@@ -487,6 +489,14 @@ class Commands:
             raise CommandError("action is one of status, setup, setup_lens, measure_ball, cancel, forget, forget_lens")
         if camera_apart is not None:
             cfg["camera_apart"] = bool(camera_apart)
+        if units is not None:
+            if units not in ("metric", "imperial"):
+                raise CommandError("units is 'metric' or 'imperial'")
+            cfg["units"] = units
+        if camera_distance_ft is not None or camera_distance_in is not None:     # feet and inches, added
+            camera_distance_m = (float(camera_distance_ft or 0) * 12 + float(camera_distance_in or 0)) * 0.0254
+        if ball_diameter_in is not None:
+            ball_diameter_mm = float(ball_diameter_in) * 25.4
         for key, v in (("enabled", enabled), ("ball_mask", ball_mask), ("lead_visuals", lead_visuals),
                        ("avoid_colors", avoid_colors), ("dim_when_lost", dim_when_lost)):
             if v is not None:

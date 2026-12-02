@@ -162,11 +162,15 @@ TOOLS = [
      "lens), then 'setup_lens' with the camera near the projector's lens looking the same way, then the camera to "
      "its place and 'setup'; both must see a surface that isn't flat (a corner). The ball is then placed in 3D, its "
      "distance from its size: 'measure_ball' while the ball is held against the wall sets ball_diameter_mm. "
-     "camera_hfov_deg 0 = worked out. 'forget_lens' drops the setup near the lens.",
+     "camera_hfov_deg 0 = worked out. 'forget_lens' drops the setup near the lens. Lengths may be given in feet "
+     "and inches instead: camera_distance_ft and camera_distance_in (added, e.g. 3 and 2 for 3'2\"), "
+     "ball_diameter_in; units ('metric' or 'imperial') sets how the app shows them.",
      _obj({"action": {"type": "string", "enum": ["status", "setup", "setup_lens", "measure_ball", "cancel", "forget",
                                                  "forget_lens"], "default": "status"},
            "camera_apart": {"type": "boolean"}, "camera_distance_m": {"type": "number"},
            "camera_hfov_deg": {"type": "number"}, "ball_diameter_mm": {"type": "number"},
+           "camera_distance_ft": {"type": "number"}, "camera_distance_in": {"type": "number"},
+           "ball_diameter_in": {"type": "number"}, "units": {"type": "string", "enum": ["metric", "imperial"]},
            "enabled": {"type": "boolean"}, "ball_mask": {"type": "boolean"}, "mask_size": {"type": "number"},
            "nudge_disc_px": {"type": "array", "items": {"type": "number"}},
            "reset_disc_offset": {"type": "boolean"}, "latency_adjust_ms": {"type": "number"},

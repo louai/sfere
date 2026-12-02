@@ -288,7 +288,7 @@ The setup also finds the flat faces among what it measured: in a corner, the two
 
 ### The camera away from the projector
 
-The camera can stand somewhere else, for example on a tripod a meter from a projector on a desk. Seen from there, the ball sits in front of a different part of the wall than where the projector's light meets it, so sfere needs the camera, the projector and the wall in 3D. Tick **The camera stands away from the projector** in the Projection tab, enter the distance from the camera to the projector's lens, then:
+The camera can stand somewhere else, for example on a tripod a meter from a projector on a desk. Seen from there, the ball sits in front of a different part of the wall than where the projector's light meets it, so sfere needs the camera, the projector and the wall in 3D. Tick **The camera stands away from the projector** in the Projection tab, enter the distance from the camera to the projector's lens (in meters, or pick **feet and inches**), then:
 
 1. Put the camera right beside the projector's lens, looking where the projector looks, and press **Set up near the lens** (a few seconds of stripes). Do this again only if the projector moves.
 2. Put the camera at its place, still seeing the projection, and run the automatic setup as usual. Do this again whenever the camera moves.
