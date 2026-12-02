@@ -38,6 +38,7 @@ With a touch screen connected, the control window switches to large controls and
 | `M` | mirror |
 | `D` | debug marker on the output |
 | `Space` | freeze |
+| `P` | pause rendering |
 | `Ctrl+Q` | quit |
 
 ## Agent control (MCP)

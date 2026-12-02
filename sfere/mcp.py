@@ -84,9 +84,11 @@ TOOLS = [
      _obj({"target": {"type": "string"}, "source": {"type": ["string", "null"]},
            "at_rest": {"type": "number"}, "at_full": {"type": "number"},
            "smoothing_s": {"type": "number", "default": 0.15}}, ["target"]), "bind"),
-    ("show", "Show controls: blackout, freeze the output, mirror the camera, the debug marker, fullscreen on a "
-     "display (name from status), back to a window, or one tap of tap tempo.",
-     _obj({"blackout": {"type": "boolean"}, "freeze": {"type": "boolean"}, "mirror": {"type": "boolean"},
+    ("show", "Show controls: blackout, freeze the output, pause (stop rendering the output altogether; the "
+     "projector keeps the last frame), mirror the camera, the debug marker, fullscreen on a display (name from "
+     "status), back to a window, or one tap of tap tempo.",
+     _obj({"blackout": {"type": "boolean"}, "freeze": {"type": "boolean"}, "pause": {"type": "boolean"},
+           "mirror": {"type": "boolean"},
            "debug_marker": {"type": "boolean"}, "fullscreen": {"type": "string"}, "window": {"type": "boolean"},
            "tap_tempo": {"type": "boolean"}}), "show"),
     ("record", "Start or stop recording, or read its status. Recordings go to ~/Videos/sfere: the output with the "

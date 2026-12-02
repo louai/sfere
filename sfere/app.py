@@ -112,6 +112,7 @@ class App:
         self._preview = {}       # glo -> external texture in the UI context
         self.debug = False
         self.freeze = False
+        self.paused = False             # nothing drawn for the output at all (P)
         self.windowed_size = (1280, 720)
         self._frame = (0, 0, 0, 0)     # the output window's frame, measured before fullscreen
         self.last_tex = None
@@ -346,12 +347,19 @@ class App:
             self.toggle_set()
         elif key == g.KEY_SPACE:
             self.freeze = not self.freeze
+        elif key == g.KEY_P:
+            self.toggle_pause()
         elif g.KEY_1 <= key <= g.KEY_9:
             self.select_scene(key - g.KEY_1)
 
     # ------------------------------------------------------------------ actions (keys and toolbar)
     def toggle_fullscreen(self):
         self.set_fullscreen(None if self.fullscreen_monitor else self.preferred_monitor())
+
+    def toggle_pause(self):
+        """Stop (or restart) drawing the output: no scenes, no projection pass, no swaps. The camera,
+        the tracker and the audio carry on, and the control window stays live."""
+        self.paused = not self.paused
 
     def toggle_blackout(self):
         self.scenes.blackout_target = 0.0 if self.scenes.blackout_target > 0.5 else 1.0
@@ -491,6 +499,7 @@ class App:
             return "The setup needs the live camera: go back to the webcam first (Camera tab)."
         if self.projection.calibrating:
             return ""
+        self.paused = False                 # the setup draws its patterns
         if not self.fullscreen_monitor:
             target = self.preferred_monitor()
             if target is None:
@@ -566,6 +575,8 @@ class App:
 
     def render_output(self, t: float, dt: float):
         glfw = self.glfw
+        if self.paused and not self.projection.calibrating:
+            return
         glfw.make_context_current(self.out_win)
         if self._resize_at and time.monotonic() - self._resize_at > 0.15:
             self._resize_at = None

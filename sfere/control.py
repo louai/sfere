@@ -223,7 +223,7 @@ class Commands:
                        "fps": round(app.engine.capture.fps, 1)},
             "output": {"fullscreen_on": app.fullscreen_monitor, "displays": [app.monitor_name(m) for m in app.monitors()],
                        "render_size": list(self.scenes.size), "blackout": self.scenes.blackout_target > 0.5,
-                       "freeze": app.freeze, "mirror": app.engine.mirror},
+                       "freeze": app.freeze, "paused": app.paused, "mirror": app.engine.mirror},
             "recording": ({"elapsed_s": round(rec.elapsed, 1), "status": rec.status()} if rec else None),
             "recording_log": app.record_log[-5:],
             "virtual_camera": ({"where": app.vcam.where, "running": app.vcam.alive} if app.vcam
@@ -706,8 +706,10 @@ class Commands:
     # ------------------------------------------------------------------ show controls
     def cmd_show(self, blackout: bool | None = None, freeze: bool | None = None, mirror: bool | None = None,
                  debug_marker: bool | None = None, fullscreen: str | None = None, window: bool | None = None,
-                 tap_tempo: bool | None = None):
+                 tap_tempo: bool | None = None, pause: bool | None = None):
         app = self.app
+        if pause is not None:
+            app.paused = bool(pause)
         if blackout is not None:
             app.scenes.blackout_target = 1.0 if blackout else 0.0
         if freeze is not None:
@@ -725,8 +727,8 @@ class Commands:
             app.set_fullscreen(None)
         if tap_tempo:
             app.tap_tempo()
-        return {"blackout": app.scenes.blackout_target > 0.5, "freeze": app.freeze, "mirror": app.engine.mirror,
-                "fullscreen_on": app.fullscreen_monitor}
+        return {"blackout": app.scenes.blackout_target > 0.5, "freeze": app.freeze, "paused": app.paused,
+                "mirror": app.engine.mirror, "fullscreen_on": app.fullscreen_monitor}
 
     def cmd_record(self, action: str = "status", output: bool | None = None, camera: bool | None = None,
                    height: int | None = None, fps: int | None = None, folder: str | None = None,

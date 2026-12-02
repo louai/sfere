@@ -36,7 +36,7 @@ The top of the control window is always visible:
 
 - **Status line**: frame rate, the current scene, whether the ball is found, and the tempo. The yellow bar flashes on every beat.
 - **Output preview**: exactly what the output window shows.
-- **Show buttons**: Fullscreen, Black out, Freeze, Tap tempo and Mirror. Each button lists its keyboard shortcut. A highlighted button means that mode is on.
+- **Show buttons**: Fullscreen, Black out, Freeze, Pause rendering, Tap tempo and Mirror. **Freeze** holds the picture but keeps drawing it; **Pause rendering** stops drawing the output altogether (black out first if the wall should go dark). Each button lists its keyboard shortcut. A highlighted button means that mode is on.
 - **Scene**: a dropdown of every scene. Pick one to crossfade to it. The number in front is its key.
 - **Messages**: shader errors and other warnings, in orange.
 
@@ -50,6 +50,8 @@ The Camera tab shows the webcam image with the detected ball pixels painted gree
 2. Tap or click the ball in the camera image. sfere reads its color and sets the hue, saturation and brightness thresholds. The line under the image confirms the values, or says "Nothing bright there" if you missed.
 3. If a lamp, sign or reflection also turns green, drag a box over it to add an **exclusion zone** (a right-drag works too). The ball is never tracked inside a zone. **Clear zones** removes them all.
 4. Move the ball around the whole performance area and check that the green covers it everywhere.
+
+The **Camera** section at the top of the tab holds everything that changes the camera's picture: exposure, gain, focus, the camera's own zoom, pan and tilt, mirror, digital zoom and crop.
 
 Other settings:
 
@@ -375,6 +377,7 @@ Keys work when either sfere window has focus, unless you are typing in a text fi
 | D | Debug marker on the output |
 | C | Show the Camera tab |
 | Space | Freeze the output |
+| P | Pause rendering: nothing is drawn for the output, so the GPU rests and the projector keeps the last frame |
 | Ctrl+Q | Quit |
 
 ## Adding shaders

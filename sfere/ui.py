@@ -185,6 +185,11 @@ class Panels:
             app.toggle_blackout()
         if self._button("Freeze (Space)", app.freeze):
             app.freeze = not app.freeze
+        if self._button("Resume rendering (P)###pause" if app.paused else "Pause rendering (P)###pause", app.paused):
+            app.toggle_pause()
+        if im.is_item_hovered():
+            im.set_tooltip("Stops drawing the output altogether (the GPU rests; the projector keeps the last frame).\n"
+                           "Black out (B) first for a dark wall.")
         if self._button("Tap tempo (T)"):
             app.tap_tempo()
         if self._button("Mirror (M)", app.engine.mirror):
@@ -244,6 +249,7 @@ class Panels:
         src = Path(eng.video).name if eng.video else f"webcam {eng.capture.source}"
         im.text(f"Source: {src}{'  + its music' if eng.audio_file else ''}   {eng.capture.status}   "
                 f"{eng.capture.fps:.1f} fps   tracking {eng.tracker.last_ms:.2f} ms   profile: {eng.tracker.active_profile}")
+        self._camera_controls(cam)
         self._video_picker()
         w = min(640.0 * self.dpi, im.get_content_region_avail().x)
         h = w * 9 / 16
@@ -297,10 +303,8 @@ class Panels:
                          if self.drag_makes == "zone" else "Drag a box around the area the ball can be in.")
         if self.calib_msg:
             im.text(self.calib_msg)
-        self._zoom_and_crop(cam)
+        im.separator_text("The ball's color")
         _, self.show_mask = im.checkbox("Show detection mask (green)", self.show_mask)
-        im.same_line()
-        changed, eng.mirror = im.checkbox("Mirror", eng.mirror)
         profiles = ["auto", "dark", "lit"]
         ch, i = im.combo("Tracking profile", profiles.index(cfg.profile), profiles)
         if ch:
@@ -316,8 +320,13 @@ class Panels:
             im.same_line()
             if im.button("Clear zones"):
                 cfg.exclusion = []
+
+    def _camera_controls(self, cam: dict):
+        """Everything that changes the camera's picture, together: exposure, gain, focus, the camera's
+        own zoom/pan/tilt, mirror, digital zoom and crop."""
+        im, eng = self.imgui, self.app.engine
+        im.separator_text("Camera")
         if eng.controls and eng.controls.available:
-            im.separator_text("Camera (V4L2) — restored when sfere exits")
             for key, label in (("exposure", "exposure_time_absolute"), ("gain", "gain")):
                 lo, hi = self.ranges.get(label, (0, 255))
                 cur = cam.get(key)
@@ -343,13 +352,15 @@ class Panels:
                     eng.controls.set({"focus_automatic_continuous": 0, "focus_absolute": v})
             if im.button("Apply dark-stage preset"):
                 eng.controls.set(camera_controls_from_settings(cam))
+            self._camera_hw_zoom(cam)
+            im.text_disabled("The camera's own settings are put back when sfere exits.")
+        _, eng.mirror = im.checkbox("Mirror", eng.mirror)
+        self._zoom_and_crop(cam)
 
     def _zoom_and_crop(self, cam: dict):
-        """Digital zoom (more of the tracker's pixels on the ball), the crop (where the ball can be), and
-        the camera's own zoom and pan when it has them."""
+        """Digital zoom (more of the tracker's pixels on the ball) and the crop (where the ball can be)."""
         im, eng = self.imgui, self.app.engine
-        im.separator_text("Zoom and crop")
-        ch, z = self._slider("Zoom", float(cam.get("zoom") or 1.0), 1.0, 4.0, "%.2fx")
+        ch, z = self._slider("Digital zoom", float(cam.get("zoom") or 1.0), 1.0, 4.0, "%.2fx")
         if ch:
             cam["zoom"] = round(z, 2)
         if im.is_item_hovered():
@@ -375,6 +386,9 @@ class Panels:
                 cam["crop"] = []
             im.same_line()
             im.text_disabled("the ball counts only inside the blue box")
+
+    def _camera_hw_zoom(self, cam: dict):
+        im, eng = self.imgui, self.app.engine
         ctl = eng.controls
         if ctl and ctl.available:
             hw = [(key, label, ctrl) for key, label, ctrl in (("hw_zoom", "Camera zoom", "zoom_absolute"),
@@ -392,7 +406,7 @@ class Panels:
                     ctl.set({ctrl: v})
             if hw:
                 self._hint("The camera's own zoom and pan change what it sees: run the projection setup again after "
-                           "changing them. Digital zoom above doesn't need that.")
+                           "changing them. Digital zoom below doesn't need that.")
 
     def _video_picker(self):
         """Play a recording or clip instead of the webcam (a sfere recording brings its music)."""
