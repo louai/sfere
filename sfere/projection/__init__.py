@@ -52,7 +52,9 @@ def length(m: float, units: str = "metric", small: bool = False) -> str:
     if units != "imperial":
         return f"{m * 1000:.0f} mm" if small else f"{m:.2f} m"
     inches = m / M_PER_IN
-    if small or abs(inches) < 12:
+    if small:
+        return f"{inches:.1f} in ({m * 1000:.0f} mm)"
+    if abs(inches) < 12:
         return f"{inches:.1f} in"
     ft, rest = divmod(round(abs(inches)), 12)
     return f"{'-' if inches < 0 else ''}{ft} ft {rest} in"

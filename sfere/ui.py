@@ -585,13 +585,15 @@ class Panels:
             ch, v = im.input_float("Camera to the projector's lens (m)", dist, 0.05, 0.25, "%.2f")
             if ch:
                 cfg["camera_distance_m"] = min(max(v, 0.05), 20.0)
-        im.set_next_item_width(self.px(160))
         mm = float(cfg.get("ball_diameter_mm", 80.0))
-        if imperial:
-            ch, v = im.input_float("The ball's diameter (in)", mm / 25.4, 0.05, 0.25, "%.2f")
-            v *= 25.4
-        else:
-            ch, v = im.input_float("The ball's diameter (mm)", mm, 1.0, 5.0, "%.0f")
+        im.set_next_item_width(self.px(160))
+        ch, v = im.input_float("mm" if imperial else "The ball's diameter (mm)", mm, 1.0, 5.0, "%.0f")
+        if imperial:        # balls are sold by the millimeter: both, kept together
+            im.same_line()
+            im.set_next_item_width(self.px(160))
+            ch_in, v_in = im.input_float("in: the ball's diameter", mm / 25.4, 0.05, 0.25, "%.2f")
+            if ch_in:
+                ch, v = True, v_in * 25.4
         if ch:
             cfg["ball_diameter_mm"] = round(min(max(v, 10.0), 500.0), 1)
         im.same_line()

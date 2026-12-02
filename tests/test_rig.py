@@ -226,5 +226,5 @@ def test_lengths_in_feet_and_inches():
     from sfere.projection import length
     assert length(0.9144, "imperial") == "3 ft 0 in"
     assert length(0.965, "imperial") == "3 ft 2 in"
-    assert length(0.08, "imperial", small=True) == "3.1 in"
+    assert length(0.08, "imperial", small=True) == "3.1 in (80 mm)"
     assert length(0.9, "metric") == "0.90 m" and length(0.08, small=True) == "80 mm"
