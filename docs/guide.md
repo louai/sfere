@@ -59,6 +59,11 @@ Other settings:
   - **lit** suits a lit room: it also asks for the ball's bright white core, which rules out red clothes and furniture;
   - **auto** picks between them.
 - **Ball hue, Hue tolerance, Min saturation, Min brightness**: the thresholds that calibration sets. Fine-tune them by hand if needed.
+- **Zoom and crop**:
+  - **Zoom** (1 to 4×) makes the tracker look at part of the picture, scaled up, so a small or distant ball gets more pixels. Move the zoomed area with **Zoom center**, or press **Center on the ball**. The Camera view shows what the tracker sees.
+  - **Drag a crop on the view**, then drag a box: the ball only counts inside it (blue). **Clear the crop** removes it.
+  - Neither changes the calibration, the exclusion zones or the projection setup.
+  - **Camera zoom, pan and tilt** (for cameras that have them, like the C920) change what the camera itself sees, at its full resolution. Run the projection setup again after changing them.
 - **Exposure and Gain**: the webcam's own settings, for cameras that allow it. A short exposure keeps the ball sharp when it moves fast. sfere puts the camera back the way it found it when it exits.
 
 ### Playing a video instead of the webcam
@@ -269,6 +274,16 @@ In this setup the projector lights a wall, you dance in front of it, and the web
 
 Run the setup again whenever the camera or the projector moves, the projector's resolution changes, or you change the camera's exposure: the colors are measured at the exposure you perform with.
 
+### Corners, columns and round objects
+
+The setup also projects black-and-white stripes that measure where every small block of the projector lands, whatever the shape of what it lands on. If the surface isn't flat, for example a corner where two walls meet, a column or a round object, sfere follows those measurements instead of a single plane, so the ball's disc and the visuals still land in the right place. A camera sitting right on the projector sees a corner almost the way the projector does; then one plane may still fit within a pixel or two, and sfere keeps the plane, which is a little more precise.
+
+The setup also finds the flat faces among what it measured: in a corner, the two walls. **Surfaces** in the Projection tab lists them (S1, S2…, outlined in blue in both views) with the share of the projection each takes, and chooses where light goes:
+
+- **Light everywhere**;
+- **Only where the camera saw the projection land**: keeps light off whatever the projection spills past, such as beyond the edge of a wall or through a doorway;
+- **Only on these surfaces**: tick the faces to light, for example one wall of a corner.
+
 ### The picture on the wall
 
 The tab shows two views: **the projector's picture**, exactly what goes to the projector, and **what the camera sees**, with the projection's outline drawn on it.
@@ -428,6 +443,7 @@ Check each shader's license before a paid performance. Most Shadertoy shaders ar
 - **A shader shows an error.** The message names the line. Fix the file and save it; sfere reloads it at once.
 - **An app doesn't list the sfere camera.** The PipeWire camera only shows in apps that support PipeWire cameras. Install v4l2loopback (see [Virtual camera](#virtual-camera)) for the others, then turn the virtual camera off and on again.
 - **A recording skips frames.** Choose a smaller **Output size** or a lower frame rate, or record only the output.
+- **The projector or the camera was unplugged.** sfere keeps running: the output goes back to a window, and the camera reconnects by itself (with its exposure and focus set again) when it is plugged back in. Press F to go fullscreen again once the projector is back.
 - **The projection setup finds few markers.** Check the camera's focus, that the camera sees the whole projection, and that the output is fullscreen on the projector. Dim the room lights.
 - **The ball is lost whenever the projector lights it.** Turn on **Keep the projector's light off the ball**, and check the disc lands on the ball: nudge it with **Disc offset**, or raise **Disc size**.
 - **The disc lags behind the moving ball, or runs ahead.** Change **Adjust the delay** in the Projection tab.

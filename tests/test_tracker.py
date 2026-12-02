@@ -87,3 +87,24 @@ def test_sample_a_lit_room():
     assert detected / len(visible) >= 0.97
     assert jitter_px(rows) < 2.0
     assert np.median(ms) < 3.0
+
+
+def test_zoom_and_crop_report_frame_coordinates():
+    """Digital zoom and the crop change what the tracker looks at, not the coordinates it reports."""
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    cv2.circle(frame, (800, 300), 8, (20, 20, 200), -1)           # a small red ball
+    cv2.circle(frame, (200, 600), 12, (20, 20, 200), -1)          # a red lamp elsewhere
+    cfg = TrackerConfig(profile="dark", hue=0, hue_tolerance=15, min_saturation=0.5, min_value=0.3)
+    plain = Tracker(cfg).process(frame, 0.0)
+    assert abs(plain.x - 200 / 1280) < 0.01                       # the bigger blob wins without help
+    t = Tracker(cfg)
+    t.crop = (0.5, 0.2, 0.8, 0.6)                                 # the ball counts only here
+    obs = t.process(frame, 0.0)
+    assert abs(obs.x - 800.5 / 1280) < 0.003 and abs(obs.y - 300.5 / 720) < 0.004
+    t.window = (0.5, 0.25, 0.75, 0.5)                             # 4x zoom around the ball
+    z = t.process(frame, 0.0)
+    assert abs(z.x - 800.5 / 1280) < 0.002 and abs(z.y - 300.5 / 720) < 0.002
+    assert abs(z.r - 8 / 1280) < 0.002                           # radius in frame widths, now from 4x the pixels
+    t.window, t.crop = (0.0, 0.5, 0.5, 1.0), None                 # zoomed away from the ball
+    far = t.process(frame, 0.0)
+    assert abs(far.x - 200 / 1280) < 0.01 and abs(far.y - 600 / 720) < 0.01

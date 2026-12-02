@@ -134,12 +134,13 @@ class ProjectorOutput:
         self._keys[slot] = key
         return tex
 
-    def masks_texture(self, polys: list, aspect: float) -> moderngl.Texture:
-        key = repr(polys)
+    def masks_texture(self, polys: list, aspect: float, allow: np.ndarray | None = None) -> moderngl.Texture:
+        key = (repr(polys), id(allow))
         if self._keys.get("masks_repr") != key:
             w = MASK_RES
             h = max(8, int(round(w / max(aspect, 1e-3))))
-            img = np.full((h, w), 255, np.uint8)
+            img = np.full((h, w), 255, np.uint8) if allow is None else \
+                cv2.resize(allow, (w, h), interpolation=cv2.INTER_LINEAR)
             for poly in polys:
                 pts = np.round(np.asarray(poly, np.float64) * (w * 16, h * 16)).astype(np.int32)
                 if len(pts) >= 3:
@@ -150,7 +151,8 @@ class ProjectorOutput:
 
     def draw(self, size: tuple[int, int], canvas: moderngl.Texture | None, *, source: int = 0, solid=(0, 0, 0),
              card: np.ndarray | None = None, card_nearest: bool = False, warp_inv=np.eye(3), masks=None,
-             mask_aspect: float = 16 / 9, overlay: np.ndarray | None = None, seg=(0, 0, 0, 0), shape=(0, 0, 0, 0),
+             mask_aspect: float = 16 / 9, allow: np.ndarray | None = None, overlay: np.ndarray | None = None,
+             seg=(0, 0, 0, 0), shape=(0, 0, 0, 0),
              guard=(), dim: float = 1.0, marker=(0, 0, 0, 0), mark_color=(1, 1, 1)) -> None:
         """Into whatever framebuffer is bound, at `size` pixels."""
         u = {"source": int(source), "solid": tuple(float(x) for x in solid[:3]),
@@ -162,8 +164,8 @@ class ProjectorOutput:
         u["guard"] = [x for b in g + [(0.0, 0.0, 0.0, 0.0)] * (4 - len(g)) for x in b]
         u["canvas"] = canvas if canvas is not None else self._white
         u["card"] = self._upload("card", card, card, card_nearest) if card is not None else self._white
-        u["use_masks"] = 1.0 if masks else 0.0
-        u["masks"] = self.masks_texture(masks, mask_aspect) if masks else self._white
+        u["use_masks"] = 1.0 if masks or allow is not None else 0.0
+        u["masks"] = self.masks_texture(masks or [], mask_aspect, allow) if u["use_masks"] else self._white
         u["use_overlay"] = 1.0 if overlay is not None else 0.0
         u["overlay"] = self._upload("overlay", overlay, overlay) if overlay is not None else self._clear
         self.gl.ctx.disable(moderngl.BLEND)

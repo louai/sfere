@@ -21,6 +21,7 @@ CONTROL_ORDER = [
     "auto_exposure", "exposure_dynamic_framerate", "exposure_time_absolute", "gain",
     "white_balance_automatic", "white_balance_temperature",
     "focus_automatic_continuous", "focus_absolute", "power_line_frequency",
+    "zoom_absolute", "pan_absolute", "tilt_absolute",
 ]
 
 
@@ -93,7 +94,21 @@ def camera_controls_from_settings(cam: dict) -> dict[str, int]:
         v["focus_automatic_continuous"] = 0
         if cam.get("focus") is not None:
             v["focus_absolute"] = cam["focus"]
+    for key, ctrl in (("hw_zoom", "zoom_absolute"), ("hw_pan", "pan_absolute"), ("hw_tilt", "tilt_absolute")):
+        if cam.get(key) is not None:          # the camera's own zoom: changes what it sees
+            v[ctrl] = cam[key]
     return v
+
+
+def zoom_window(cam: dict) -> tuple[float, float, float, float]:
+    """The digital zoom (settings camera.zoom, camera.zoom_center) as a window in frame coordinates,
+    the camera's shape, kept inside the frame."""
+    z = max(1.0, float(cam.get("zoom") or 1.0))
+    cx, cy = cam.get("zoom_center") or (0.5, 0.5)
+    h = w = 1.0 / z
+    x0 = min(max(float(cx) - w / 2, 0.0), 1.0 - w)
+    y0 = min(max(float(cy) - h / 2, 0.0), 1.0 - h)
+    return (x0, y0, x0 + w, y0 + h)
 
 
 class CaptureThread:
@@ -115,6 +130,7 @@ class CaptureThread:
         self.status = "starting"
         self.frame_count = 0
         self.on_loop: Callable[[], None] | None = None
+        self.on_open: Callable[[], None] | None = None   # the device (re)opened: a webcam plugged back in
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="camera", daemon=True)
 
@@ -146,6 +162,8 @@ class CaptureThread:
                 self._stop.wait(2.0)
                 continue
             self.status = "running"
+            if self.on_open:
+                self.on_open()
             start_wall, start_pos = time.monotonic(), None
             while not self._stop.is_set():
                 ok, frame = cap.read()

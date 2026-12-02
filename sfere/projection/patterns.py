@@ -141,3 +141,83 @@ def test_card(size: tuple[int, int]) -> np.ndarray:
         cv2.putText(img, "1234"[i], (int(x * w) - h // 40, int(y * h) + h // 40), cv2.FONT_HERSHEY_SIMPLEX,
                     h / 360, (255, 255, 255), t)
     return img
+
+
+# --------------------------------------------------------------------------- structured light (Gray code)
+GRAY_CELL = 8             # projector pixels per code step (of the pattern image): finer than the camera resolves
+
+
+def gray_bits(n: int) -> int:
+    return max(1, int(np.ceil(np.log2(max(n, 2)))))
+
+
+def gray_patterns(size: tuple[int, int], cell: int = GRAY_CELL):
+    """Stripe patterns coding each projector column, then each row, in Gray code (neighbouring cells
+    differ in one bit), each followed by its inverse. Yields (axis, bit, image, inverse), images grey,
+    rows top first, coarsest bit first."""
+    w, h = size
+    for axis, n_px in (("x", w), ("y", h)):
+        cells = np.arange(n_px) // cell
+        code = cells ^ (cells >> 1)
+        for b in reversed(range(gray_bits(int(cells.max()) + 1))):
+            line = (((code >> b) & 1) * 255).astype(np.uint8)
+            img = np.tile(line[None, :], (h, 1)) if axis == "x" else np.tile(line[:, None], (1, w))
+            yield axis, b, np.ascontiguousarray(img), np.ascontiguousarray(255 - img)
+
+
+class GrayDecoder:
+    """Collects the camera's view of each pattern and its inverse; decode() gives, per camera pixel,
+    the projector cell it sees (or -1 where it can't tell: shadow, off the projection, too dim)."""
+
+    def __init__(self, size: tuple[int, int], cell: int = GRAY_CELL, min_contrast: float = 6.0):
+        self.size, self.cell, self.min_contrast = size, cell, min_contrast
+        self.n = {"x": (size[0] - 1) // cell + 1, "y": (size[1] - 1) // cell + 1}
+        self.bits = {"x": {}, "y": {}}
+        self.weak = None
+
+    def add(self, axis: str, bit: int, seen: np.ndarray, seen_inverse: np.ndarray) -> None:
+        g = (seen.astype(np.float32) if seen.ndim == 2 else cv2.cvtColor(seen, cv2.COLOR_BGR2GRAY).astype(np.float32))
+        gi = (seen_inverse.astype(np.float32) if seen_inverse.ndim == 2
+              else cv2.cvtColor(seen_inverse, cv2.COLOR_BGR2GRAY).astype(np.float32))
+        d = g - gi
+        self.bits[axis][bit] = d > 0
+        weak = np.abs(d) < self.min_contrast
+        self.weak = weak if self.weak is None else (self.weak | weak)
+
+    def decode(self) -> tuple[np.ndarray, np.ndarray]:
+        out = []
+        for axis in ("x", "y"):
+            bits = self.bits[axis]
+            nb = gray_bits(self.n[axis])
+            g = np.zeros(self.weak.shape, np.int32)
+            for b in range(nb):
+                g |= bits[b].astype(np.int32) << b
+            v = g.copy()                     # Gray -> binary
+            shift = 1
+            while shift < nb:
+                v ^= v >> shift
+                shift <<= 1
+            v[(v >= self.n[axis]) | self.weak] = -1
+            out.append(v)
+        col, row = out
+        bad = (col < 0) | (row < 0)
+        col[bad], row[bad] = -1, -1
+        return col, row
+
+
+def correspondences(col: np.ndarray, row: np.ndarray, size: tuple[int, int], cell: int = GRAY_CELL, min_px: int = 2):
+    """Projector cells and where the camera saw each (the mean of its camera pixels), as pairs:
+    (camera xy, projector xy) in 0..1, plus each cell's (column, row)."""
+    h, w = col.shape
+    ok = col >= 0
+    nx = (size[0] - 1) // cell + 1
+    key = (row[ok] * nx + col[ok]).astype(np.int64)
+    ys, xs = np.nonzero(ok)
+    counts = np.bincount(key)
+    sx = np.bincount(key, xs + 0.5)
+    sy = np.bincount(key, ys + 0.5)
+    keep = np.flatnonzero(counts >= min_px)
+    cam = np.c_[sx[keep] / counts[keep] / w, sy[keep] / counts[keep] / h]
+    cc, rr = keep % nx, keep // nx
+    proj = np.c_[np.minimum((cc + 0.5) * cell, size[0]) / size[0], np.minimum((rr + 0.5) * cell, size[1]) / size[1]]
+    return cam, proj, np.c_[cc, rr]

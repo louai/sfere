@@ -55,6 +55,9 @@ class App:
         glfw = self.glfw
         if not glfw.init():
             raise SystemExit("GLFW could not initialise a display")
+        if self.x11:            # a projector unplugged mid-show mustn't end it (compat.survive_x_errors)
+            from .compat import survive_x_errors
+            survive_x_errors()
         for hint, v in ((glfw.CONTEXT_VERSION_MAJOR, 3), (glfw.CONTEXT_VERSION_MINOR, 3),
                         (glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE), (glfw.OPENGL_FORWARD_COMPAT, True)):
             glfw.window_hint(hint, v)
@@ -625,6 +628,7 @@ class App:
             card = proj.card(size)
             u = {"source": 1 if card is not None else 0, "card": card,
                  "warp_inv": proj.warp_inv, "masks": proj.cfg.get("masks") or None, "mask_aspect": size[0] / size[1],
+                 "allow": proj.allowed(),
                  "seg": seg, "shape": shape, "guard": [b.as_uniform() for b in proj.bands(cfg)], "dim": proj.dim,
                  "mark_color": proj.mark_color(cfg)}
             if self.debug and proj.last_ball_proj is not None:

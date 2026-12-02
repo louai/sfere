@@ -63,6 +63,7 @@ class Panels:
         self.renaming = None          # the new name being typed, while renaming a scene
         self.rename_msg = ""
         self.drag_button = 0
+        self.drag_makes = "zone"      # what a drag on the camera view draws: "zone" or "crop"
         self.proj_msg = ""            # Projection tab: a problem starting the setup
         self.proj_drag = None         # (view, corner) being dragged
         self.proj_press = None        # (view, x, y) where a press in a view started
@@ -254,14 +255,16 @@ class Panels:
         nx, ny = (mp.x - p0.x) / w, (mp.y - p0.y) / h
         dl = im.get_window_draw_list()
         dl.add_image(im.ImTextureRef(app.cam_tex_id), p0, im.ImVec2(p0.x + w, p0.y + h))
-        # exclusion zones (drawn in displayed = mirrored coordinates)
+        # zones and the crop are kept in frame coordinates; the view is zoomed and maybe mirrored
+        def rect_on_view(r, color, thickness):
+            (ax, bx), (ay, by) = eng.frame_to_view(np.array([r[0], r[2]]), np.array([r[1], r[3]]))
+            dl.add_rect((p0.x + min(ax, bx) * w, p0.y + min(ay, by) * h), (p0.x + max(ax, bx) * w, p0.y + max(ay, by) * h),
+                        im.get_color_u32(color), 0.0, thickness)
         for r in cfg.exclusion:
-            x0, y0, x1, y1 = r
-            if eng.mirror:
-                x0, x1 = 1 - x1, 1 - x0
-            dl.add_rect((p0.x + x0 * w, p0.y + y0 * h), (p0.x + x1 * w, p0.y + y1 * h),
-                        im.get_color_u32((1, 0.3, 0.3, 1)), 0.0, 2.0)
-        # tap or click: calibrate on the ball; drag (either button): exclusion zone
+            rect_on_view(r, (1, 0.3, 0.3, 1), 2.0)
+        if cam.get("crop"):
+            rect_on_view(cam["crop"], (0.3, 0.8, 1, 1), 2.0)
+        # tap or click: calibrate on the ball; drag (either button): an exclusion zone, or the crop
         if activated:
             self.drag_start = (nx, ny)
             self.drag_button = 0 if im.is_mouse_down(0) else 1
@@ -274,20 +277,27 @@ class Panels:
                 dl.add_rect((p0.x + sx * w, p0.y + sy * h), (mp.x, mp.y), im.get_color_u32((1, 1, 0, 1)), 0.0, 1.0)
             if im.is_mouse_released(btn):
                 if moved:
-                    x0, x1 = sorted((min(max(sx, 0), 1), min(max(nx, 0), 1)))
-                    y0, y1 = sorted((min(max(sy, 0), 1), min(max(ny, 0), 1)))
-                    if eng.mirror:
-                        x0, x1 = 1 - x1, 1 - x0
-                    if x1 - x0 > 0.01 and y1 - y0 > 0.01:
-                        cfg.exclusion = cfg.exclusion + [[round(x0, 3), round(y0, 3), round(x1, 3), round(y1, 3)]]
+                    ax, ay = eng.view_to_frame(min(max(sx, 0), 1), min(max(sy, 0), 1))
+                    bx, by = eng.view_to_frame(min(max(nx, 0), 1), min(max(ny, 0), 1))
+                    x0, x1 = sorted((ax, bx))
+                    y0, y1 = sorted((ay, by))
+                    if x1 - x0 > 0.005 and y1 - y0 > 0.005:
+                        r = [round(x0, 4), round(y0, 4), round(x1, 4), round(y1, 4)]
+                        if self.drag_makes == "crop":
+                            cam["crop"] = r
+                            self.drag_makes = "zone"
+                        else:
+                            cfg.exclusion = cfg.exclusion + [r]
                 elif btn == 0:
                     res = eng.calibrate_at(sx, sy)
                     self.calib_msg = (f"Calibrated: hue {res['hue']:.0f}°, saturation ≥ {res['min_saturation']:.2f}, "
                                       f"brightness ≥ {res['min_value']:.2f}") if res else "Nothing bright there"
                 self.drag_start = None
-        im.text_disabled("Tap or click the ball to calibrate its color.  Drag a box over a reflection to exclude it.")
+        im.text_disabled("Tap or click the ball to calibrate its color.  Drag a box over a reflection to exclude it."
+                         if self.drag_makes == "zone" else "Drag a box around the area the ball can be in.")
         if self.calib_msg:
             im.text(self.calib_msg)
+        self._zoom_and_crop(cam)
         _, self.show_mask = im.checkbox("Show detection mask (green)", self.show_mask)
         im.same_line()
         changed, eng.mirror = im.checkbox("Mirror", eng.mirror)
@@ -333,6 +343,56 @@ class Panels:
                     eng.controls.set({"focus_automatic_continuous": 0, "focus_absolute": v})
             if im.button("Apply dark-stage preset"):
                 eng.controls.set(camera_controls_from_settings(cam))
+
+    def _zoom_and_crop(self, cam: dict):
+        """Digital zoom (more of the tracker's pixels on the ball), the crop (where the ball can be), and
+        the camera's own zoom and pan when it has them."""
+        im, eng = self.imgui, self.app.engine
+        im.separator_text("Zoom and crop")
+        ch, z = self._slider("Zoom", float(cam.get("zoom") or 1.0), 1.0, 4.0, "%.2fx")
+        if ch:
+            cam["zoom"] = round(z, 2)
+        if im.is_item_hovered():
+            im.set_tooltip("The tracker looks at part of the picture, scaled up: a small or far ball gets more pixels.\n"
+                           "Calibration, zones and the projection setup are unaffected.")
+        if float(cam.get("zoom") or 1.0) > 1.0:
+            cx, cy = cam.get("zoom_center") or (0.5, 0.5)
+            ch1, cx = self._slider("Zoom center, across", float(cx), 0.0, 1.0, "%.2f")
+            ch2, cy = self._slider("Zoom center, down", float(cy), 0.0, 1.0, "%.2f")
+            if ch1 or ch2:
+                cam["zoom_center"] = [round(cx, 3), round(cy, 3)]
+            b = eng.filter
+            if b.state != "lost" and im.button("Center on the ball"):
+                cam["zoom_center"] = [round(float(b.x[0]), 3), round(float(b.x[1]), 3)]
+            im.same_line()
+            if im.button("No zoom"):
+                cam["zoom"], cam["zoom_center"] = 1.0, [0.5, 0.5]
+        if im.button("Drag a crop on the view" if self.drag_makes == "zone" else "Cancel the crop drag"):
+            self.drag_makes = "crop" if self.drag_makes == "zone" else "zone"
+        if cam.get("crop"):
+            im.same_line()
+            if im.button("Clear the crop"):
+                cam["crop"] = []
+            im.same_line()
+            im.text_disabled("the ball counts only inside the blue box")
+        ctl = eng.controls
+        if ctl and ctl.available:
+            hw = [(key, label, ctrl) for key, label, ctrl in (("hw_zoom", "Camera zoom", "zoom_absolute"),
+                                                               ("hw_pan", "Camera pan", "pan_absolute"),
+                                                               ("hw_tilt", "Camera tilt", "tilt_absolute"))
+                  if ctrl in self.ranges]
+            for key, label, ctrl in hw:
+                lo, hi = self.ranges[ctrl]
+                cur = cam.get(key)
+                if cur is None:
+                    cur = ctl.get([ctrl]).get(ctrl, lo)
+                ch, v = self._slider(f"{label}##hw", int(cur), int(lo), int(hi))
+                if ch:
+                    cam[key] = v
+                    ctl.set({ctrl: v})
+            if hw:
+                self._hint("The camera's own zoom and pan change what it sees: run the projection setup again after "
+                           "changing them. Digital zoom above doesn't need that.")
 
     def _video_picker(self):
         """Play a recording or clip instead of the webcam (a sfere recording brings its music)."""
@@ -444,6 +504,7 @@ class Panels:
             im.set_tooltip("The picture's outline, its numbered corners, the masks and the ball's disc,\n"
                            "on the wall while this tab is open")
         self._proj_views()
+        self._proj_surfaces()
         self._proj_picture()
         self._proj_ball()
         self._proj_colors()
@@ -467,16 +528,15 @@ class Panels:
         if both:
             if tex is not None and side_by_side:
                 im.same_line()
-            m, mirror = proj.mapping, app.engine.mirror
+            m, eng = proj.mapping, app.engine
 
             def to_proj(x, y):
-                return tuple(m.cam_to_proj([[1 - x if mirror else x, y]])[0])
+                return tuple(m.cam_to_proj([eng.view_to_frame(x, y)])[0])
 
             def from_proj(pts):
                 c = m.proj_to_cam(np.asarray(pts, np.float64).reshape(-1, 2))
-                if mirror:
-                    c[:, 0] = 1 - c[:, 0]
-                return c
+                vx, vy = eng.frame_to_view(c[:, 0], c[:, 1])
+                return np.c_[vx, vy]
             im.begin_group()
             im.text_disabled("What the camera sees")
             self._proj_view("cam", app.cam_tex_id, 16 / 9, w, to_proj, from_proj, camera=True)
@@ -509,13 +569,18 @@ class Panels:
                                      im.get_color_u32((1, 0.85, 0.2, 1)))
             closed = im.ImDrawFlags_.closed
             frame = proj.mapping.frame_in_camera()
-            if app.engine.mirror:
-                frame[:, 0] = 1 - frame[:, 0]
+            frame = np.c_[app.engine.frame_to_view(frame[:, 0], frame[:, 1])]
             dl.add_polyline([im.ImVec2(p0.x + x * w, p0.y + y * h) for x, y in frame],
                             im.get_color_u32((0.6, 0.6, 1, 0.8)), 1.0, closed)
             dl.add_polyline(scr(edges(corners)), white, 1.5, closed)
             for poly in proj.cfg.get("masks") or []:
                 dl.add_polyline(scr(edges(poly)), orange, 1.5, closed)
+            blue = im.get_color_u32((0.47, 0.67, 1, 0.9))
+            for face, outline in proj.face_outlines():
+                pts = scr(outline)
+                dl.add_polyline(pts, blue, 1.5, closed)
+                c = scr([outline.mean(0)])[0]
+                dl.add_text(c, blue, f"S{face}")
             for i, q in enumerate(handles):
                 dl.add_circle(q, self.px(7), yellow if i == proj.selected else white, 0, 2.0)
                 dl.add_text(im.ImVec2(q.x + self.px(6), q.y + self.px(2)), white, str(i + 1))
@@ -547,6 +612,39 @@ class Panels:
             if self.mask_drawing and press and press[0] == name and np.hypot((nx - press[1]) * w, (ny - press[2]) * h) < 6:
                 proj.draft = proj.draft + [list(to_proj(nx, ny))]
             self.proj_drag = self.proj_press = None
+
+    def _proj_surfaces(self):
+        """The surfaces the setup found (a corner's walls, a curved object) and where light may go."""
+        im, proj = self.imgui, self.app.projection
+        text = proj.surface_text()
+        if not text:
+            return
+        im.separator_text("Surfaces")
+        im.text_wrapped(text)
+        labels = proj.surface["labels"]
+        faces = int(labels.max()) if labels is not None else 0
+        light = proj.cfg.get("light", "all")
+        if im.radio_button("Light everywhere", light == "all"):
+            proj.cfg["light"] = "all"
+        im.same_line()
+        if im.radio_button("Only where the camera saw the projection land", light == "seen"):
+            proj.cfg["light"] = "seen"
+        if im.is_item_hovered():
+            im.set_tooltip("Keeps light off whatever the camera couldn't see the projection on: beyond the walls,\n"
+                           "shadows, open doorways")
+        if faces:
+            im.same_line()
+            if im.radio_button("Only on these surfaces:", isinstance(light, list)):
+                proj.cfg["light"] = list(range(1, faces + 1))
+            chosen = proj.cfg["light"] if isinstance(proj.cfg.get("light"), list) else []
+            for f in range(1, faces + 1):
+                im.same_line()
+                ch, on = im.checkbox(f"S{f}##face", f in chosen)
+                if ch:
+                    new = sorted(set(chosen) | {f}) if on else [x for x in chosen if x != f]
+                    proj.cfg["light"] = new or "all"
+        self._hint("S1, S2… are the flat faces found, outlined in blue in both views; the rest is curved, or too "
+                   "small to be a face.")
 
     def _arrows(self, tag: str):
         """Four arrow buttons in a row: returns (dx, dy) of the one pressed, in steps."""

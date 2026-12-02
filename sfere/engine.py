@@ -9,7 +9,7 @@ import numpy as np
 
 from .audio.sources import AudioEngine, DEFAULT_MONITOR
 from .ballfilter import BallFilter, BallState
-from .camera import CaptureThread, V4L2Controls, camera_controls_from_settings
+from .camera import CaptureThread, V4L2Controls, camera_controls_from_settings, zoom_window
 from .tracker import Tracker, TrackerConfig
 
 
@@ -50,9 +50,12 @@ class Engine:
             self.controls.set(camera_controls_from_settings(cam))
         # The C920 picks its own exposure when the stream starts, whatever was set before it:
         # set the controls again once frames arrive.
-        self._reapply_at = 3 if video is None else None
+        self._reapply_at = None
         self.capture = CaptureThread(video or cam["device"], self._on_frame, cam["width"], cam["height"], cam["fps"])
         self.capture.on_loop = self._on_loop
+        if video is None:
+            # also when a webcam unplugged mid-show comes back: it returns with its own defaults
+            self.capture.on_open = lambda: setattr(self, "_reapply_at", self.capture.frame_count + 3)
         self.capture.start()
 
     def _enable_live_audio(self):
@@ -95,6 +98,10 @@ class Engine:
             threading.Thread(target=self.controls.set, args=(values,), name="camera:controls", daemon=True).start()
         with self._lock:
             filt = self.filter
+        cam = self.settings["camera"]
+        self.tracker.window = zoom_window(cam)
+        crop = cam.get("crop") or None
+        self.tracker.crop = tuple(crop) if crop and len(crop) == 4 else None
         predicted = filt.prediction()
         if predicted is not None and self.tracker.projection:
             predicted = filt.predict(t)[:2]      # where the ball is in this frame, not at the last one
@@ -143,13 +150,22 @@ class Engine:
         h, w = mask.shape
         return small.copy(), (cents[i][0] + 0.5) / w, (cents[i][1] + 0.5) / h
 
-    def calibrate_at(self, x: float, y: float) -> dict:
-        """Click-to-calibrate in preview coordinates (as displayed, i.e. mirrored if mirroring)."""
-        if self.last_full_frame is None:
-            return {}
+    def view_to_frame(self, x: float, y: float) -> tuple[float, float]:
+        """A point in the camera preview (the zoom window, mirrored if mirroring) -> frame coordinates."""
         if self.mirror:
             x = 1.0 - x
-        return self.tracker.sample_color(self.last_full_frame, x, y)
+        fx, fy = self.tracker.to_frame(x, y)
+        return float(fx), float(fy)
+
+    def frame_to_view(self, x, y):
+        vx, vy = self.tracker.to_view(x, y)
+        return (1.0 - vx if self.mirror else vx), vy
+
+    def calibrate_at(self, x: float, y: float) -> dict:
+        """Click-to-calibrate in preview coordinates (as displayed: zoomed, mirrored if mirroring)."""
+        if self.last_full_frame is None:
+            return {}
+        return self.tracker.sample_color(self.last_full_frame, *self.view_to_frame(x, y))
 
     def close(self):
         self.capture.stop()

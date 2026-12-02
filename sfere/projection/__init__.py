@@ -23,7 +23,7 @@ from .. import settings as settings_mod
 from ..fx.base import ScreenBall
 from .calibrate import Calibrator
 from .colors import ColorModel, avoid, default_bands
-from .mapping import Mapping, apply_h, convex_quad, corner_pin
+from .mapping import Mapping, _unpack, apply_h, convex_quad, corner_pin
 from .patterns import test_card
 
 DEFAULT_LATENCY = 0.15       # before the setup has measured it
@@ -111,6 +111,7 @@ class Projection:
     # ------------------------------------------------------------------ measurements on disk
     def load(self) -> None:
         self.calib = self.mapping = self.colors = None
+        self.surface = None
         try:
             data = json.loads(path().read_text())
         except FileNotFoundError:
@@ -122,9 +123,36 @@ class Projection:
             self.mapping = Mapping.from_json(data["mapping"])
             self.colors = ColorModel.from_json(data["colors"]) if data.get("colors") else None
             self.calib = data
+            self._read_surface()
         except (KeyError, TypeError, ValueError) as e:
             self.mapping = self.colors = None
             self.load_error = f"projection.json is incomplete ({e}); run the setup again"
+
+    def _read_surface(self) -> None:
+        """The surfaces the setup found: a label grid over the projector (-1 unseen, 0 other, 1.. flat faces)."""
+        surf = (self.calib or {}).get("surface") or {}
+        self.surface = dict(surf)
+        self.surface["labels"] = _unpack(surf["labels"]) if surf.get("labels") else None
+        self._allow_key = None
+
+    def allowed(self) -> np.ndarray | None:
+        """Where light may go, from the surfaces found (settings projection.light: "all", "seen" = where the
+        camera saw the projection land, or a list of face numbers), as a 0/255 image over the projector, or None."""
+        light = self.cfg.get("light", "all")
+        labels = (self.surface or {}).get("labels")
+        if labels is None or light == "all" or not light:
+            return None
+        key = (repr(light), id(labels))
+        if getattr(self, "_allow_key", None) != key:
+            if light == "seen":
+                ok = labels >= 0
+            else:
+                ok = np.isin(labels, [int(v) for v in light])
+                # the cells on a crease belong to no face: keep the seam between lit faces lit
+                ok = cv2.morphologyEx(ok.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)) > 0
+            ok = cv2.morphologyEx(ok.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0
+            self._allow_img, self._allow_key = (ok * 255).astype(np.uint8), key
+        return self._allow_img
 
     def save(self) -> None:
         if self.calib is None or not self.can_save:
@@ -137,7 +165,7 @@ class Projection:
 
     def forget(self) -> None:
         """Drop the measurements (the corner pin and masks stay)."""
-        self.calib = self.mapping = self.colors = None
+        self.calib = self.mapping = self.colors = self.surface = None
         if self.can_save:
             try:
                 path().unlink()
@@ -179,6 +207,7 @@ class Projection:
             self.calib = {**c.result, **self._calib_meta}
             self.mapping = Mapping.from_json(self.calib["mapping"])
             self.colors = ColorModel.from_json(self.calib["colors"])
+            self._read_surface()
             self.load_error = ""
             self.save()
             self.cfg["enabled"] = True
@@ -325,8 +354,9 @@ class Projection:
     def guides_image(self, aspect: float) -> np.ndarray:
         """RGBA guides in the projector's frame: the picture's outline and numbered corners, the masks'
         outlines, a mask being drawn. Rebuilt only when something changes."""
+        labels = (self.surface or {}).get("labels")
         key = (round(aspect, 4), repr(self.corners.round(5).tolist()), repr(self.cfg.get("masks")), repr(self.draft),
-               self.selected)
+               self.selected, id(labels))
         if key == self._guide_key and self._guide_img is not None:
             return self._guide_img
         w = GUIDE_WIDTH
@@ -340,6 +370,11 @@ class Projection:
         for poly in self.cfg.get("masks") or []:
             cv2.polylines(img, [np.round(np.asarray(poly) * k).astype(np.int32)], True, (255, 140, 40, 255), th,
                           cv2.LINE_AA)
+        for face, contour in self.face_outlines():
+            pts = np.round(contour * k).astype(np.int32)
+            cv2.polylines(img, [pts], True, (120, 170, 255, 200), th, cv2.LINE_AA)
+            c = contour.mean(0)
+            cv2.putText(img, f"S{face}", px(c), cv2.FONT_HERSHEY_SIMPLEX, h / 400, (120, 170, 255, 255), th, cv2.LINE_AA)
         c = self.corners
         cv2.polylines(img, [np.round(c * k).astype(np.int32)], True, (255, 255, 255, 220), th, cv2.LINE_AA)
         for i, p in enumerate(c):
@@ -357,6 +392,39 @@ class Projection:
         self._guide_key, self._guide_img = key, img
         return img
 
+    def face_outlines(self) -> list[tuple[int, np.ndarray]]:
+        """(face number, outline in projector coordinates) for each flat face found."""
+        labels = (self.surface or {}).get("labels")
+        if labels is None:
+            return []
+        gh, gw = labels.shape
+        out = []
+        for face in range(1, int(labels.max()) + 1):
+            m = cv2.resize((labels == face).astype(np.uint8) * 255, (gw * 4, gh * 4), interpolation=cv2.INTER_NEAREST)
+            contours, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if contours:
+                c = max(contours, key=cv2.contourArea)
+                c = cv2.approxPolyDP(c, 3, True).reshape(-1, 2).astype(np.float64)
+                out.append((face, (c + 0.5) / (gw * 4, gh * 4)))
+        return out
+
+    def surface_text(self) -> str:
+        s = self.surface or {}
+        if not s or s.get("labels") is None:
+            return ""
+        faces = s.get("faces") or []
+        other = max(0.0, 1.0 - sum(faces))
+        parts = ", ".join(f"S{i + 1} {x:.0%}" for i, x in enumerate(faces)) + (
+            f", curved or other {other:.0%}" if other > 0.03 and faces else "")
+        shape = ("One flat surface" if len(faces) <= 1 and other <= 0.1 else
+                 f"{len(faces)} flat face{'s' if len(faces) != 1 else ''} ({parts})" if faces else "A curved surface")
+        seen = f"The camera saw {s.get('seen', 0):.0%} of the projection land"
+        if s.get("flat", True):
+            return (f"{shape}. {seen}." if len(faces) <= 1 else
+                    f"{shape}. {seen}. Seen from beside the projector they line up like one plane (within "
+                    f"{s.get('planar_error_p90_px', 0):.1f} camera pixels), so the precise plane mapping is used.")
+        return f"{shape}. {seen}; the mapping follows the measured surface."
+
     # ------------------------------------------------------------------ reporting
     def summary(self) -> str:
         if not self.calibrated:
@@ -370,6 +438,7 @@ class Projection:
 
     def status(self, tracker_cfg=None) -> dict:
         out = {"enabled": self.on, "calibrated": self.calibrated, "summary": self.summary(),
+               "surface": self.surface_text() or None,
                "settings": {k: v for k, v in self.cfg.items()}, "test": self.test,
                "latency_ms": round(self.latency * 1000, 1)}
         if self.calibrator:

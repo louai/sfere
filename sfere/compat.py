@@ -51,3 +51,41 @@ def load_gui(force_x11: bool = False):
 
     _loaded = (glfw, imgui)
     return _loaded
+
+
+class _XErrorEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("display", ctypes.c_void_p), ("resourceid", ctypes.c_ulong),
+                ("serial", ctypes.c_ulong), ("error_code", ctypes.c_ubyte), ("request_code", ctypes.c_ubyte),
+                ("minor_code", ctypes.c_ubyte)]
+
+
+_X_ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(_XErrorEvent))
+_x_handler = None
+x_errors: list[str] = []        # X errors that would have ended sfere, newest last
+
+
+def survive_x_errors() -> bool:
+    """Through XWayland, Xlib's default error handler ends the process on any X error. Unplugging a
+    display mid-show makes GLFW ask RandR about a CRTC that no longer exists (BadRRCrtc), which then
+    kills the show. Log such errors instead. GLFW installs its own handler only around the calls it
+    checks, and puts this one back afterwards."""
+    global _x_handler
+    if _x_handler is not None:
+        return True
+    try:
+        xlib = ctypes.CDLL("libX11.so.6")
+    except OSError:
+        return False
+
+    def handler(_display, event):
+        e = event.contents
+        x_errors.append(f"X error {e.error_code} (request {e.request_code}.{e.minor_code}) ignored")
+        del x_errors[:-20]
+        return 0
+
+    _x_handler = _X_ERROR_HANDLER(handler)       # kept alive: Xlib holds only the pointer
+    xlib.XSetErrorHandler.restype = ctypes.c_void_p
+    xlib.XSetErrorHandler.argtypes = [_X_ERROR_HANDLER]
+    xlib.XSetErrorHandler(_x_handler)
+    return True
+

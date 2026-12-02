@@ -1,12 +1,16 @@
 """Camera <-> projector geometry, and the corner-pin warp of the output.
 
 Points are normalized: x right and y down, 0..1 across the camera image or the projector's
-frame (the output window, fullscreen on the projector). The camera sits next to the
-projector and both see a flat wall, so a homography relates them; a cubic correction fitted
-to what the homography leaves over takes up the webcam's lens distortion and a slightly
-uneven wall.
+frame (the output window, fullscreen on the projector). On a flat wall a homography relates
+them, and a cubic correction fitted to what it leaves over takes up the webcam's lens
+distortion. A corner, a column or a round object isn't one plane: there the setup's stripe
+patterns measure the correspondence for every small block of the projector (Dense), and the
+mapping follows those measurements, falling back on the plane only where nothing was measured.
+find_surfaces() splits the measured area into flat faces (each wall of a corner) and the rest.
 """
 from __future__ import annotations
+
+import base64
 
 import cv2
 import numpy as np
@@ -80,15 +84,178 @@ class Warp:
         return cls(d["H"], d.get("coef"), d.get("center", (0.5, 0.5)), d.get("scale", 2.0), d.get("deg", 3))
 
 
-class Mapping:
-    """Camera <-> projector for points on the wall, fitted from structured-light correspondences."""
+def _pack(a: np.ndarray) -> dict:
+    return {"shape": list(a.shape), "dtype": str(a.dtype), "data": base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()}
 
-    def __init__(self, forward: Warp, inverse: Warp, cam_size, proj_size, rms_px: float = 0.0, points: int = 0):
+
+def _unpack(d: dict) -> np.ndarray:
+    return np.frombuffer(base64.b64decode(d["data"]), d["dtype"]).reshape(d["shape"]).copy()
+
+
+def _neighbours(grid: np.ndarray) -> np.ndarray:
+    """The 3x3 neighbourhood of every cell, stacked first (NaN outside)."""
+    gh, gw = grid.shape[:2]
+    pad = np.full((gh + 2, gw + 2) + grid.shape[2:], np.nan, grid.dtype)
+    pad[1:-1, 1:-1] = grid
+    return np.stack([pad[dy:dy + gh, dx:dx + gw] for dy in range(3) for dx in range(3)])
+
+
+def _clean(grid: np.ndarray, tol: float, fill_passes: int = 2) -> np.ndarray:
+    """Drop cells far from their neighbours' median (a misread stripe), then fill small holes
+    from their neighbours (a cell no camera pixel landed on)."""
+    with np.errstate(all="ignore"):
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            med = np.nanmedian(_neighbours(grid), axis=0)
+            bad = np.linalg.norm(grid - med, axis=-1) > tol
+            grid = grid.copy()
+            grid[bad] = np.nan
+            for _ in range(fill_passes):
+                nb = _neighbours(grid)
+                fill = np.nanmean(nb, axis=0)
+                enough = np.isfinite(nb[..., 0]).sum(0) >= 4
+                hole = ~np.isfinite(grid[..., 0]) & enough
+                grid[hole] = fill[hole]
+    return grid
+
+
+def _bilinear(grid: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    """Sample a (rows, cols, 2) grid of cell centres at points in 0..1; NaN where nothing near was measured."""
+    gh, gw = grid.shape[:2]
+    fx, fy = pts[:, 0] * gw - 0.5, pts[:, 1] * gh - 0.5
+    x0, y0 = np.floor(fx).astype(int), np.floor(fy).astype(int)
+    tx, ty = fx - x0, fy - y0
+    out = np.zeros((len(pts), 2))
+    wsum = np.zeros(len(pts))
+    for dx, dy, wt in ((0, 0, (1 - tx) * (1 - ty)), (1, 0, tx * (1 - ty)), (0, 1, (1 - tx) * ty), (1, 1, tx * ty)):
+        xi, yi = np.clip(x0 + dx, 0, gw - 1), np.clip(y0 + dy, 0, gh - 1)
+        v = grid[yi, xi]
+        ok = np.isfinite(v[:, 0]) & (np.abs(x0 + dx - xi) == 0) & (np.abs(y0 + dy - yi) == 0)
+        wt = np.where(ok, wt, 0.0)
+        out += np.where(ok[:, None], v, 0.0) * wt[:, None]
+        wsum += wt
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out /= wsum[:, None]
+    out[wsum < 0.2] = np.nan
+    return out
+
+
+class Dense:
+    """The measured correspondence: pc (projector cells -> camera point) and cp (camera grid ->
+    projector point), NaN where nothing was measured."""
+
+    CAM_GRID = (320, 180)
+
+    def __init__(self, pc: np.ndarray, cp: np.ndarray):
+        self.pc, self.cp = pc.astype(np.float32), cp.astype(np.float32)
+
+    @classmethod
+    def build(cls, cam: np.ndarray, proj: np.ndarray, cells: np.ndarray, proj_cells: tuple[int, int],
+              cam_size) -> "Dense":
+        gw, gh = proj_cells
+        pc = np.full((gh, gw, 2), np.nan, np.float32)
+        pc[cells[:, 1], cells[:, 0]] = cam
+        pc = _clean(pc, 3.0 / cam_size[0])
+        cw, ch = cls.CAM_GRID
+        ix = np.clip((cam[:, 0] * cw).astype(int), 0, cw - 1)
+        iy = np.clip((cam[:, 1] * ch).astype(int), 0, ch - 1)
+        k = iy * cw + ix
+        n = np.bincount(k, minlength=cw * ch)
+        cp = np.full((ch, cw, 2), np.nan, np.float32)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            for d in (0, 1):
+                cp[..., d] = (np.bincount(k, proj[:, d], minlength=cw * ch) / n).reshape(ch, cw)
+        cp = _clean(cp, 4.0 * max(1.0 / gw, 1.0 / gh), fill_passes=3)
+        return cls(pc, cp)
+
+    def cam_to_proj(self, pts: np.ndarray) -> np.ndarray:
+        return _bilinear(self.cp, pts)
+
+    def proj_to_cam(self, pts: np.ndarray) -> np.ndarray:
+        return _bilinear(self.pc, pts)
+
+    def to_json(self) -> dict:
+        return {"pc": _pack(self.pc), "cp": _pack(self.cp)}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "Dense":
+        return cls(_unpack(d["pc"]), _unpack(d["cp"]))
+
+
+def find_surfaces(cam: np.ndarray, proj: np.ndarray, cells: np.ndarray, proj_cells: tuple[int, int], cam_size,
+                  max_faces: int = 4, tol_px: float = 2.0):
+    """Split measured pairs into flat faces, largest first: a plane is what one homography
+    explains (within tol_px camera pixels). Returns a (rows, cols) label grid over the projector's
+    cells: -1 not seen by the camera, 0 seen but on no flat face (curved, or a sliver), 1.. faces;
+    and each face's share of the seen area."""
+    gw, gh = proj_cells
+    labels = np.full((gh, gw), -1, np.int8)
+    labels[cells[:, 1], cells[:, 0]] = 0
+    left = np.arange(len(cam))
+    shares = []
+    tol = tol_px / cam_size[0]
+    for face in range(1, max_faces + 1):
+        if len(left) < 60:
+            break
+        H, inl = cv2.findHomography(proj[left], cam[left], cv2.RANSAC, tol, maxIters=3000)
+        if H is None:
+            break
+        inl = inl.ravel().astype(bool)
+        if inl.sum() < max(60, 0.06 * len(cam)):
+            break
+        # keep the plane's connected bulk (RANSAC also picks stray cells that happen to fit)
+        m = np.zeros((gh, gw), np.uint8)
+        idx = left[inl]
+        m[cells[idx, 1], cells[idx, 0]] = 1
+        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        n, lab, st, _ = cv2.connectedComponentsWithStats(m)
+        if n < 2:
+            break
+        big = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+        region = cv2.morphologyEx((lab == big).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0
+        region &= labels == 0
+        if region.sum() < max(60, 0.06 * len(cam)):
+            break
+        labels[region] = face
+        shares.append(float(region.sum()) / len(cam))
+        taken = region[cells[left, 1], cells[left, 0]]
+        left = left[~taken]
+    if len(shares) > 1:
+        # Near a crease both planes fit almost as well, and the first found took the strip: refit each
+        # face on its own cells, give every cell to the one that explains it best, and tidy up.
+        lab_pts = labels[cells[:, 1], cells[:, 0]]
+        hs = [cv2.findHomography(proj[lab_pts == f], cam[lab_pts == f], 0)[0] for f in range(1, len(shares) + 1)]
+        res = np.stack([np.linalg.norm(apply_h(H, proj) - cam, axis=1) for H in hs])
+        best = res.argmin(0) + 1
+        best[res.min(0) > tol] = 0
+        relabel = np.full((gh, gw), -1, np.int8)
+        relabel[cells[:, 1], cells[:, 0]] = best
+        labels = relabel.copy()
+        for f in range(1, len(shares) + 1):
+            m = cv2.morphologyEx((relabel == f).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+            labels[(relabel == f) & (m == 0)] = 0
+        # cells right on the crease fit both faces about equally and flip between them: a median
+        # over the neighbourhood straightens the seam
+        seen = labels >= 0
+        smooth = cv2.medianBlur((labels + 1).astype(np.uint8), 5).astype(np.int8) - 1
+        labels = np.where(seen, np.maximum(smooth, 0), -1).astype(np.int8)
+        shares = [float((labels == f).sum()) / len(cam) for f in range(1, len(shares) + 1)]
+    return labels, shares
+
+
+class Mapping:
+    """Camera <-> projector for points on the wall: a plane fitted to the markers, and where the
+    surface isn't one plane, the dense measurements."""
+
+    def __init__(self, forward: Warp, inverse: Warp, cam_size, proj_size, rms_px: float = 0.0, points: int = 0,
+                 dense: Dense | None = None):
         self.forward, self.inverse = forward, inverse
         self.cam_size = tuple(int(v) for v in cam_size)
         self.proj_size = tuple(int(v) for v in proj_size)
         self.rms_px = float(rms_px)       # camera pixels: how far the fitted points are from where they were seen
         self.points = int(points)
+        self.dense = dense                # set when the surface isn't flat
 
     @classmethod
     def fit(cls, cam: np.ndarray, proj: np.ndarray, cam_size, proj_size) -> "Mapping":
@@ -106,20 +273,33 @@ class Mapping:
         return cls(fwd, inv, cam_size, proj_size, float(np.sqrt((err_cam ** 2).mean())), int(inl.sum()))
 
     def cam_to_proj(self, pts) -> np.ndarray:
-        return self.forward(pts)
+        p = np.asarray(pts, np.float64).reshape(-1, 2)
+        out = self.forward(p)
+        if self.dense is not None:
+            d = self.dense.cam_to_proj(p)
+            ok = np.isfinite(d[:, 0])
+            out[ok] = d[ok]
+        return out
 
     def proj_to_cam(self, pts) -> np.ndarray:
-        return self.inverse(pts)
+        p = np.asarray(pts, np.float64).reshape(-1, 2)
+        out = self.inverse(p)
+        if self.dense is not None:
+            d = self.dense.proj_to_cam(p)
+            ok = np.isfinite(d[:, 0])
+            out[ok] = d[ok]
+        return out
 
     def px_scale(self, cam_pt) -> float:
         """Projector pixels per camera pixel around a point (geometric mean of the two axes)."""
         c = np.asarray(cam_pt, np.float64).reshape(2)
         cw, ch = self.cam_size
-        e = 4.0 / cw, 4.0 / ch
-        p = self.forward(np.array([c, c + (e[0], 0), c + (0, e[1])]))
+        k = 4.0 if self.dense is None else 10.0     # measured cells are coarser than a fitted plane
+        e = k / cw, k / ch
+        p = self.cam_to_proj(np.array([c, c + (e[0], 0), c + (0, e[1])]))
         pw, ph = self.proj_size
-        dx = np.hypot(*((p[1] - p[0]) * (pw, ph))) / 4.0
-        dy = np.hypot(*((p[2] - p[0]) * (pw, ph))) / 4.0
+        dx = np.hypot(*((p[1] - p[0]) * (pw, ph))) / k
+        dy = np.hypot(*((p[2] - p[0]) * (pw, ph))) / k
         return float(np.sqrt(max(dx * dy, 1e-9)))
 
     def frame_in_camera(self, n: int = 16) -> np.ndarray:
@@ -129,13 +309,16 @@ class Mapping:
         return self.proj_to_cam(edge)
 
     def to_json(self) -> dict:
-        return {"forward": self.forward.to_json(), "inverse": self.inverse.to_json(), "cam_size": list(self.cam_size),
-                "proj_size": list(self.proj_size), "rms_px": self.rms_px, "points": self.points}
+        out = {"forward": self.forward.to_json(), "inverse": self.inverse.to_json(), "cam_size": list(self.cam_size),
+               "proj_size": list(self.proj_size), "rms_px": self.rms_px, "points": self.points}
+        if self.dense is not None:
+            out["dense"] = self.dense.to_json()
+        return out
 
     @classmethod
     def from_json(cls, d: dict) -> "Mapping":
         return cls(Warp.from_json(d["forward"]), Warp.from_json(d["inverse"]), d["cam_size"], d["proj_size"],
-                   d.get("rms_px", 0.0), d.get("points", 0))
+                   d.get("rms_px", 0.0), d.get("points", 0), Dense.from_json(d["dense"]) if d.get("dense") else None)
 
 
 def corner_pin(corners) -> np.ndarray:

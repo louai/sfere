@@ -326,9 +326,20 @@ class Commands:
                          "radius_px": round(float(filt.radius) * w, 1)}}
         if overlay:
             mask = eng.tracker.mask
-            if mask is not None and mask.any():
-                m = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST) > 0
-                img[m] = (0.4 * img[m] + 0.6 * np.array([0, 255, 0])).astype(np.uint8)
+            if mask is not None and mask.any():          # the tracker's mask covers the zoom window
+                x0, y0, x1, y1 = eng.tracker.window
+                a, b = int(x0 * w), int(y0 * h)
+                ww, hh = max(1, int(round(x1 * w)) - a), max(1, int(round(y1 * h)) - b)
+                m = cv2.resize(mask, (ww, hh), interpolation=cv2.INTER_NEAREST) > 0
+                region = img[b:b + hh, a:a + ww]
+                region[m] = (0.4 * region[m] + 0.6 * np.array([0, 255, 0])).astype(np.uint8)
+            if eng.tracker.window != (0.0, 0.0, 1.0, 1.0):
+                x0, y0, x1, y1 = eng.tracker.window
+                cv2.rectangle(img, (int(x0 * w), int(y0 * h)), (int(x1 * w) - 1, int(y1 * h) - 1), (200, 200, 200), 1)
+            crop = eng.tracker.crop
+            if crop:
+                cv2.rectangle(img, (int(crop[0] * w), int(crop[1] * h)), (int(crop[2] * w), int(crop[3] * h)),
+                              (255, 200, 80), 1)
             if filt.state != "lost":
                 c = (int(filt.x[0] * w), int(filt.x[1] * h))
                 cv2.drawMarker(img, c, (255, 255, 255), cv2.MARKER_CROSS, 24, 1)
@@ -361,15 +372,36 @@ class Commands:
         return {"path": str(out), "size": [img.shape[1], img.shape[0]], **info}
 
     def cmd_camera(self, exposure: int | None = None, gain: int | None = None, focus: int | None = None,
-                   auto_focus: bool | None = None):
-        """The webcam's exposure, gain and focus, as the Camera tab sets them (saved with the settings)."""
+                   auto_focus: bool | None = None, zoom: float | None = None, zoom_center: list | None = None,
+                   crop: list | None = None, hw_zoom: int | None = None, hw_pan: int | None = None,
+                   hw_tilt: int | None = None):
+        """The webcam's exposure, gain and focus, digital zoom and crop, and the camera's own zoom/pan/tilt,
+        as the Camera tab sets them (saved with the settings)."""
         eng, cam = self.app.engine, self.app.settings["camera"]
+        if zoom is not None:
+            cam["zoom"] = min(max(float(zoom), 1.0), 4.0)
+        if zoom_center is not None:
+            cx, cy = (min(max(float(v), 0.0), 1.0) for v in zoom_center)
+            cam["zoom_center"] = [cx, cy]
+        if crop is not None:
+            if crop and (len(crop) != 4 or not (crop[0] < crop[2] and crop[1] < crop[3])):
+                raise CommandError("crop is [x0, y0, x1, y1] in 0..1 of the camera frame, or [] for none")
+            cam["crop"] = [min(max(float(v), 0.0), 1.0) for v in crop]
         ctl = eng.controls
+        if ctl is None or not ctl.available:
+            if any(v is not None for v in (exposure, gain, focus, auto_focus, hw_zoom, hw_pan, hw_tilt)):
+                raise CommandError("the camera has no adjustable controls (or a video is playing instead)")
+            return {"settings": {k: cam.get(k) for k in ("zoom", "zoom_center", "crop")}}
         if ctl is None or not ctl.available:
             raise CommandError("the camera has no adjustable controls (or a video is playing instead)")
         values = {}
         for key, ctrl, v in (("exposure", "exposure_time_absolute", exposure), ("gain", "gain", gain),
                              ("focus", "focus_absolute", focus)):
+            if v is not None:
+                cam[key] = int(v)
+                values[ctrl] = int(v)
+        for key, ctrl, v in (("hw_zoom", "zoom_absolute", hw_zoom), ("hw_pan", "pan_absolute", hw_pan),
+                             ("hw_tilt", "tilt_absolute", hw_tilt)):
             if v is not None:
                 cam[key] = int(v)
                 values[ctrl] = int(v)
@@ -381,8 +413,11 @@ class Commands:
         elif "focus_absolute" in values:
             values["focus_automatic_continuous"] = 0
         ctl.set(values)
-        now = ctl.get(["exposure_time_absolute", "gain", "focus_absolute", "focus_automatic_continuous"])
-        return {"settings": {k: cam.get(k) for k in ("exposure", "gain", "focus", "lock_focus")}, "camera_reports": now}
+        now = ctl.get(["exposure_time_absolute", "gain", "focus_absolute", "focus_automatic_continuous",
+                       "zoom_absolute", "pan_absolute", "tilt_absolute"])
+        return {"settings": {k: cam.get(k) for k in ("exposure", "gain", "focus", "lock_focus", "zoom", "zoom_center",
+                                                     "crop", "hw_zoom", "hw_pan", "hw_tilt")},
+                "camera_reports": now}
 
     def cmd_calibrate_ball(self, x: float | None = None, y: float | None = None):
         """Read the ball's color at (x, y) in the camera image (0..1, as the camera sees it, not
@@ -425,7 +460,7 @@ class Commands:
                        avoid_margin: float | None = None, dim_when_lost: bool | None = None,
                        lost_level: float | None = None, corners: list | None = None, reset_corners: bool | None = None,
                        add_mask: list | None = None, delete_mask: int | None = None, clear_masks: bool | None = None,
-                       test: str | None = None, guides: bool | None = None, confirm: bool = False):
+                       test: str | None = None, guides: bool | None = None, light=None, confirm: bool = False):
         """Front projection: run the automatic setup and change how the picture meets the wall."""
         app, proj = self.app, self.app.projection
         cfg = proj.cfg
@@ -479,6 +514,15 @@ class Commands:
             proj.remove_mask(int(delete_mask) - 1)
         if clear_masks:
             cfg["masks"] = []
+        if light is not None:
+            labels = (proj.surface or {}).get("labels")
+            faces = int(labels.max()) if labels is not None else 0
+            if light in ("all", "seen"):
+                cfg["light"] = light
+            elif isinstance(light, list) and light and all(isinstance(v, int) and 1 <= v <= faces for v in light):
+                cfg["light"] = sorted(set(light))
+            else:
+                raise CommandError(f"light is 'all', 'seen' or a list of surfaces from 1 to {faces}")
         if test is not None:
             if test not in ("card", "white", "off"):
                 raise CommandError("test is 'card', 'white' or 'off'")

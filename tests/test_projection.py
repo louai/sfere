@@ -29,7 +29,8 @@ class World:
     light, noise and a fixed delay."""
 
     def __init__(self, cam_size=(1280, 720), proj_size=(1280, 720), latency=0.2, k1=0.06, seed=0,
-                 wheel_units: float | None = None, exposure: int = 24):
+                 wheel_units: float | None = None, exposure: int = 24, corner=None):
+        self.corner = corner        # a camera -> projector function for a surface that isn't flat
         self.cam_size, self.proj_size, self.latency = cam_size, proj_size, latency
         # a DLP color wheel: red, green and blue thirds of a turn lasting wheel_units (100 µs), seen
         # by a rolling shutter that starts each row a little later (a turn spans 90 rows)
@@ -48,6 +49,8 @@ class World:
         self.rng = np.random.default_rng(seed)
 
     def _make_truth(self, k1):
+        if getattr(self, "corner", None) is not None:
+            return self.corner
         Hinv = np.linalg.inv(self.H)
 
         def f(cam):
@@ -132,7 +135,9 @@ def test_setup_finds_the_mapping_and_the_delay(setup_result):
     world, calib, took = setup_result
     assert calib.state == "done", calib.message
     print(f"\nsetup took {took:.1f} s (simulated): {calib.message}")
-    assert took < 20
+    assert took < 40
+    assert calib.result["surface"]["flat"] and calib.result["surface"]["seen"] > 0.9
+    assert Mapping.from_json(calib.result["mapping"]).dense is None
     assert abs(calib.latency - world.latency) < 0.04
     m = Mapping.from_json(calib.result["mapping"])
     assert m.points >= 300 and calib.markers_seen >= 0.9 * calib.markers_shown
@@ -387,3 +392,89 @@ def test_prediction_follows_a_swing():
     x0, y0, _, _ = f.predict(12)
     x1, y1, _, _ = f.predict(12.4)
     assert (x0, y0) == (x1, y1)
+
+
+X_ERROR_SCRIPT = """
+import ctypes, sys
+sys.path.insert(0, {root!r})
+if {install}:
+    from sfere.compat import survive_x_errors, x_errors
+    assert survive_x_errors()
+x = ctypes.CDLL("libX11.so.6"); xr = ctypes.CDLL("libXrandr.so.2")
+x.XOpenDisplay.restype = ctypes.c_void_p; x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x.XDefaultRootWindow.restype = ctypes.c_ulong; x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+xr.XRRGetScreenResources.restype = ctypes.c_void_p
+xr.XRRGetScreenResources.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+xr.XRRGetCrtcInfo.restype = ctypes.c_void_p
+xr.XRRGetCrtcInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+d = x.XOpenDisplay(None)
+res = xr.XRRGetScreenResources(d, x.XDefaultRootWindow(d))
+xr.XRRGetCrtcInfo(d, res, 0x7ffff)       # a CRTC that isn't there, as after unplugging a display
+x.XSync(d, 0)
+print("survived", x_errors if {install} else "")
+"""
+
+
+@pytest.mark.skipif(not __import__("os").environ.get("DISPLAY"), reason="needs an X display (XWayland)")
+def test_x_errors_dont_end_the_show():
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = str(Path(__file__).resolve().parents[1])
+    bare = subprocess.run([sys.executable, "-c", X_ERROR_SCRIPT.format(root=root, install=False)],
+                          capture_output=True, text=True, timeout=30)
+    assert bare.returncode != 0 and "BadRRCrtc" in bare.stderr          # what killed sfere
+    guarded = subprocess.run([sys.executable, "-c", X_ERROR_SCRIPT.format(root=root, install=True)],
+                             capture_output=True, text=True, timeout=30)
+    assert guarded.returncode == 0 and "survived" in guarded.stdout and "X error" in guarded.stdout
+
+
+
+def corner_truth():
+    """A projector aimed into a 90-degree corner: the left half of its frame lands on one wall, the
+    right half on the other, each wall a plane seen at a different angle; the crease is shared."""
+    left_q = np.float32([[0.30, 0.22], [0.52, 0.30], [0.52, 0.78], [0.30, 0.70]])     # proj x 0..0.5
+    right_q = np.float32([[0.52, 0.30], [0.74, 0.20], [0.74, 0.74], [0.52, 0.78]])    # proj x 0.5..1
+    half = np.float32([[0, 0], [0.5, 0], [0.5, 1], [0, 1]])
+    HL = cv2.getPerspectiveTransform(half, left_q)
+    HR = cv2.getPerspectiveTransform(half + np.float32([0.5, 0]), right_q)
+
+    def proj_to_cam(p):
+        p = np.asarray(p, np.float64).reshape(-1, 2)
+        return np.where((p[:, 0] < 0.5)[:, None], apply_h(HL, p), apply_h(HR, p))
+
+    def cam_to_proj(c):
+        c = np.asarray(c, np.float64).reshape(-1, 2)
+        a, b = apply_h(np.linalg.inv(HL), c), apply_h(np.linalg.inv(HR), c)
+        return np.where((a[:, 0] < 0.5)[:, None], a, b)
+    return cam_to_proj, proj_to_cam
+
+
+def test_setup_maps_a_corner():
+    """Two walls meeting at 90 degrees: one plane can't explain them, so the setup finds both
+    faces and follows the measured surface; points land within a couple of pixels on either wall."""
+    cam_to_proj, proj_to_cam = corner_truth()
+    world = World(k1=0.0, corner=cam_to_proj)
+    calib = Calibrator(world.proj_size)
+    took = run_setup(world, calib)
+    assert calib.state == "done", calib.message
+    surf = calib.result["surface"]
+    print(f"\ncorner: {calib.message}; faces {surf['faces']}, plane error p90 {surf['planar_error_p90_px']} px, "
+          f"took {took:.1f} s")
+    assert not surf["flat"] and len(surf["faces"]) >= 2 and min(surf["faces"][:2]) > 0.3
+    m = Mapping.from_json(calib.result["mapping"])
+    assert m.dense is not None
+    rng = np.random.default_rng(5)
+    proj = rng.uniform(0.04, 0.96, (500, 2))
+    proj = proj[np.abs(proj[:, 0] - 0.5) > 0.02]                 # off the crease itself
+    cam_true = proj_to_cam(proj)
+    err_c = np.linalg.norm((m.proj_to_cam(proj) - cam_true) * world.cam_size, axis=1)
+    err_p = np.linalg.norm((m.cam_to_proj(cam_true) - proj) * world.proj_size, axis=1)
+    plane = np.linalg.norm((m.inverse(proj) - cam_true) * world.cam_size, axis=1)
+    print(f"proj->cam median {np.median(err_c):.2f} p95 {np.percentile(err_c, 95):.2f} cam px; cam->proj median "
+          f"{np.median(err_p):.2f} p95 {np.percentile(err_p, 95):.2f} proj px; one plane would be off by "
+          f"p95 {np.percentile(plane, 95):.1f} cam px")
+    assert np.median(err_c) < 1.0 and np.percentile(err_c, 95) < 2.5
+    assert np.median(err_p) < 4.0 and np.percentile(err_p, 95) < 10.0
+    assert np.percentile(plane, 95) > 4 * np.percentile(err_c, 95)

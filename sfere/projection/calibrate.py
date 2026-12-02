@@ -11,8 +11,12 @@ lot of delay (this one: about 0.2 s) is no problem.
      comes out striped, the exposure goes to a whole number of turns (shortest first, the gain
      lowered to match) and the ball's color is read again at it
   3. black -> white flashes: the round-trip latency, projector to camera
-  4. marker grids: camera <-> projector point pairs -> the mapping
-  5. color chart, three times at different heights: how the camera sees projected colors
+  4. marker grids: camera <-> projector point pairs -> a plane
+  5. Gray-code stripes (each with its inverse, which cancels light bouncing between the walls of a
+     corner): where every 8x8 block of the projector lands. If the plane doesn't explain them, the
+     surface isn't flat (a corner, a column, a ball) and the mapping follows the measurements;
+     either way the measured area is split into flat faces and the rest
+  6. color chart, three times at different heights: how the camera sees projected colors
 """
 from __future__ import annotations
 
@@ -25,8 +29,9 @@ import cv2
 import numpy as np
 
 from .colors import ColorModel
-from .mapping import Mapping
-from .patterns import (CHART_SHIFTS, GRIDS, MarkerReader, chart_colors, color_chart, marker_grid, sample_patches)
+from .mapping import Dense, Mapping, _pack as pack, find_surfaces
+from .patterns import (CHART_SHIFTS, GRIDS, GrayDecoder, MarkerReader, chart_colors, color_chart, correspondences,
+                       gray_patterns, marker_grid, sample_patches)
 
 BLACK = ("solid", (0.0, 0.0, 0.0))
 WHITE = ("solid", (1.0, 1.0, 1.0))
@@ -81,6 +86,7 @@ class Calibrator:
         self.stripes = None
         self.exposure_change = None      # (before, after) exposure, when the setup changed it
         self.ball_recalibrated = False
+        self.surface = {"flat": True, "faces": [], "seen": 0.0}
         w, h = proj_size
         k = min(1.0, max_pattern_width / max(w, 1))
         self.pattern_size = (max(64, int(w * k)), max(36, int(h * k)))
@@ -298,12 +304,47 @@ class Calibrator:
                 proj_pts.append(corners[k])
             self.markers_seen += len(seen)
             self.markers_shown += len(corners)
-            self.progress = 0.3 + 0.15 * gi
+            self.progress = 0.25 + 0.06 * gi
             yield
-        if self.markers_seen < 4:
-            raise CalibrationError(f"The camera found only {self.markers_seen} of {self.markers_shown} markers. "
-                                   "Check the camera's focus and that it sees the whole projection.")
-        mapping = Mapping.fit(np.concatenate(cam_pts), np.concatenate(proj_pts), self.cam_size, self.proj_size)
+        mapping = None
+        if cam_pts:
+            try:
+                mapping = Mapping.fit(np.concatenate(cam_pts), np.concatenate(proj_pts), self.cam_size, self.proj_size)
+            except ValueError:
+                mapping = None          # markers torn across a corner or a curve: the stripes below decide
+
+        # 4. stripes: where every block of the projector lands, whatever the surface's shape
+        self.message = "Measuring the surface"
+        decoder = GrayDecoder(self.pattern_size)
+        patterns = list(gray_patterns(self.pattern_size))
+        for k, (axis, bit, img, inv) in enumerate(patterns):
+            seen = self._median(self._agreeing((yield from self._capture(("image", img), settle, n=2))))
+            seen_inv = self._median(self._agreeing((yield from self._capture(("image", inv), settle, n=2))))
+            decoder.add(axis, bit, seen, seen_inv)
+            if k == len(patterns) - 1:
+                self._dump("4_stripes_last", seen)
+            self.progress = 0.45 + 0.3 * (k + 1) / len(patterns)
+        col, row = decoder.decode()
+        cam_d, proj_d, cells = correspondences(col, row, self.pattern_size)
+        grid = (decoder.n["x"], decoder.n["y"])
+        if mapping is None:
+            if len(cam_d) < 200:
+                raise CalibrationError(f"The camera found only {self.markers_seen} of {self.markers_shown} markers "
+                                       "and too little of the stripes. Check the camera's focus and that it sees "
+                                       "the whole projection.")
+            pick = np.random.default_rng(2).choice(len(cam_d), min(len(cam_d), 4000), replace=False)
+            mapping = Mapping.fit(cam_d[pick], proj_d[pick], self.cam_size, self.proj_size)
+        surface = {"flat": True, "faces": [], "seen": 0.0}
+        if len(cam_d) >= 200:
+            err = np.linalg.norm((mapping.inverse(proj_d) - cam_d) * self.cam_size, axis=1)
+            labels, shares = find_surfaces(cam_d, proj_d, cells, grid, self.cam_size)
+            flat = float(np.percentile(err, 90)) < 2.5
+            if not flat:
+                mapping.dense = Dense.build(cam_d, proj_d, cells, grid, self.cam_size)
+            surface = {"flat": flat, "planar_error_p90_px": round(float(np.percentile(err, 90)), 2),
+                       "faces": [round(x, 3) for x in shares], "seen": round(len(cam_d) / (grid[0] * grid[1]), 3),
+                       "cells": list(grid), "labels": pack(labels)}
+        self.surface = surface
         self.message = f"Mapped: {mapping.points} points within {mapping.rms_px:.2f} camera pixels"
 
         # 4. how the camera sees projected colors
@@ -344,11 +385,18 @@ class Calibrator:
             "exposure_change": list(self.exposure_change) if self.exposure_change else None,
             "ball_recalibrated": self.ball_recalibrated,
             "markers": [self.markers_seen, self.markers_shown],
-            "pairs": {"cam": np.concatenate(cam_pts).round(6).tolist(), "proj": np.concatenate(proj_pts).round(6).tolist()},
+            "pairs": {"cam": np.concatenate(cam_pts).round(6).tolist() if cam_pts else [],
+                      "proj": np.concatenate(proj_pts).round(6).tolist() if proj_pts else []},
+            "surface": self.surface,
             "colors": colors.to_json(),
         }
         self.message = (f"Done: {self.markers_seen} of {self.markers_shown} markers, {mapping.points} points within "
                         f"{mapping.rms_px:.2f} camera pixels, {self.latency * 1000:.0f} ms delay")
+        if not self.surface["flat"]:
+            n = len(self.surface["faces"])
+            self.message += (f". The surface isn't flat ({n} flat face{'s' if n != 1 else ''} found"
+                             f"{', and curved areas' if sum(self.surface['faces']) < 0.9 else ''}): "
+                             "the measured surface is used")
         if self.exposure_change:
             a, b = self.exposure_change
             self.message += (f". Camera exposure {a / 10:.1f} -> {b / 10:.1f} ms, so the projector's colors stay "

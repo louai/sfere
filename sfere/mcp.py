@@ -131,9 +131,15 @@ TOOLS = [
      _obj({"path": {"type": "string"}, "overlay": {"type": "boolean", "default": True},
            "width": {"type": "integer", "default": 1280}}), "camera_snapshot"),
     ("camera", "The webcam's exposure (lower: darker, less blur; the lit ball should stay colored, not white), "
-     "gain, and focus (0 far .. 250 near; auto_focus true hands it back to the camera). Saved like the Camera tab.",
+     "gain, and focus (0 far .. 250 near; auto_focus true hands it back to the camera); digital zoom (1-4, the "
+     "tracker looks at part of the frame around zoom_center [x, y], 0..1) and crop ([x0, y0, x1, y1]: the ball "
+     "counts only inside; [] for none), neither of which affects the projection setup; and the camera's own "
+     "hw_zoom/hw_pan/hw_tilt (V4L2), which change its view (run the projection setup again). Saved like the Camera tab.",
      _obj({"exposure": {"type": "integer"}, "gain": {"type": "integer"}, "focus": {"type": "integer"},
-           "auto_focus": {"type": "boolean"}}), "camera"),
+           "auto_focus": {"type": "boolean"}, "zoom": {"type": "number"},
+           "zoom_center": {"type": "array", "items": {"type": "number"}},
+           "crop": {"type": "array", "items": {"type": "number"}}, "hw_zoom": {"type": "integer"},
+           "hw_pan": {"type": "integer"}, "hw_tilt": {"type": "integer"}}), "camera"),
     ("calibrate_ball", "Calibrate the ball's color from the camera: at x, y (0..1 of the camera image, not mirrored) "
      "or, without them, where the tracked ball is (else the most saturated bright spot). Black out the projector "
      "first so only the ball is lit.",
@@ -141,7 +147,9 @@ TOOLS = [
     ("projection", "Front projection (projector on a wall, the performer in front, the webcam on the projector). "
      "action 'setup' runs the automatic setup (10-15 s of patterns on the projector: mapping camera to projector, "
      "steadying a DLP projector's colors for the camera, the delay, how the camera sees projected colors); poll "
-     "with 'status'. Settings: enabled (projection mapping), "
+     "with 'status'. On a surface that isn't flat (a corner, a column, a round object) the setup measures it and "
+     "finds its flat faces (status 'surface'); light: 'all', 'seen' (only where the camera saw the projection "
+     "land) or a list of faces, e.g. [1, 2]. Settings: enabled (projection mapping), "
      "ball_mask (dark disc keeping light off the ball), mask_size (ball radii), nudge_disc_px [dx, dy] (moves the "
      "disc onto the ball), latency_adjust_ms, lead_visuals, avoid_colors (keep the ball's color out of the "
      "projection), avoid_margin (degrees), dim_when_lost, lost_level, corners (4 [x, y] in 0..1 of the projector's "
@@ -159,7 +167,8 @@ TOOLS = [
            "add_mask": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
            "delete_mask": {"type": "integer"}, "clear_masks": {"type": "boolean"},
            "test": {"type": "string", "enum": ["card", "white", "off"]},
-           "guides": {"type": "boolean"}, "confirm": {"type": "boolean"}}), "projection"),
+           "guides": {"type": "boolean"}, "light": {"type": ["string", "array"], "items": {"type": "integer"}},
+           "confirm": {"type": "boolean"}}), "projection"),
     ("audio", "List the audio sources (other apps' output, mics, line-ins) and which are on; turn one on or off; "
      "set an active source's gain (0–4).",
      _obj({"enable": {"type": "string"}, "disable": {"type": "string"}, "source": {"type": "string"},

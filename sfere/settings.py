@@ -21,6 +21,12 @@ DEFAULTS: dict = {
         "lock_white_balance": True,
         "lock_focus": True,
         "focus": None,        # 0 (far) .. 250 (near) with lock_focus; None = where autofocus left it
+        "zoom": 1.0,          # digital zoom: the tracker looks at 1/zoom of the frame, scaled up
+        "zoom_center": [0.5, 0.5],
+        "crop": [],           # [x0, y0, x1, y1]: the ball counts only inside (frame coords); [] = all
+        "hw_zoom": None,      # the camera's own zoom/pan/tilt (V4L2), None = leave; changes the view
+        "hw_pan": None,
+        "hw_tilt": None,
         "steady_framerate": True,
     },
     "tracking": {
@@ -82,6 +88,8 @@ DEFAULTS: dict = {
         "steady_exposure": True,   # the setup may lengthen the camera's exposure to whole turns of a DLP color wheel
         "corners": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],   # top-left, top-right, bottom-right, bottom-left
         "masks": [],           # polygons where no light goes
+        "light": "all",        # from the surfaces the setup found: "all", "seen" (where the camera saw the
+                               # projection land), or a list of flat faces, e.g. [1, 2]
         "ball_mask": True,     # a dark disc keeps the projector's light off the ball
         "mask_size": 2.0,      # its radius in ball radii
         "mask_margin": 0.006,  # plus this, as a fraction of the output width

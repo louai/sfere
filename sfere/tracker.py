@@ -8,6 +8,11 @@ Two profiles:
 All coordinates are normalized: x, y in 0..1 of the camera frame (y down),
 radius as a fraction of the frame width.
 
+Zoom and crop (Tracker.window, Tracker.crop): the tracker can look at a part of the frame only,
+scaled up to its working size (more pixels on a small or distant ball), and ignore anything
+outside a crop rectangle. Both are in frame coordinates and every result comes back in frame
+coordinates, so calibration, exclusion zones and the projection setup don't depend on them.
+
 Under front projection (projection = True) the wall is lit by the visuals, which would make
 "auto" pick the lit-room profile; the ball glows against them without a white core, so the
 dark profile stays, and the piece nearest the predicted position wins over the biggest.
@@ -65,6 +70,8 @@ class Tracker:
         self._exclusion_key = None
         self.projection = False
         self._last_r = 0.0           # the last ball's radius in tracker pixels
+        self.window = (0.0, 0.0, 1.0, 1.0)   # the part of the frame tracked (digital zoom), frame coords
+        self.crop = None                     # only this rectangle counts (frame coords), or None
 
     # -- helpers -----------------------------------------------------------------
     def _color_mask(self, hsv: np.ndarray, min_s: float, min_v: float, tol_scale: float = 1.0) -> np.ndarray:
@@ -94,18 +101,37 @@ class Tracker:
             frame_bgr = cv2.resize(frame_bgr, (2 * W, 2 * H), interpolation=cv2.INTER_LINEAR)
         return cv2.resize(frame_bgr, (W, H), interpolation=cv2.INTER_AREA)
 
+    # -- zoom window ---------------------------------------------------------------
+    def to_view(self, x, y):
+        """Frame coordinates -> the zoom window's (0..1 across what the tracker sees)."""
+        x0, y0, x1, y1 = self.window
+        return (np.asarray(x) - x0) / (x1 - x0), (np.asarray(y) - y0) / (y1 - y0)
+
+    def to_frame(self, x, y):
+        x0, y0, x1, y1 = self.window
+        return x0 + np.asarray(x) * (x1 - x0), y0 + np.asarray(y) * (y1 - y0)
+
     def _exclusion(self) -> np.ndarray | None:
-        key = tuple(tuple(r) for r in self.config.exclusion)
+        """Pixels (tracker resolution, in the zoom window) the ball may be found at: outside the
+        exclusion zones, inside the crop."""
+        key = (tuple(tuple(r) for r in self.config.exclusion), tuple(self.window),
+               tuple(self.crop) if self.crop else None)
         if key != self._exclusion_key:
             self._exclusion_key = key
-            if not key:
+            if not key[0] and not key[2]:
                 self._exclusion_mask = None
             else:
+                def span(x0, y0, x1, y1):
+                    (xa, xb), (ya, yb) = self.to_view(np.array(sorted((x0, x1))), np.array(sorted((y0, y1))))
+                    xa, xb = (int(np.clip(v * W, 0, W)) for v in (xa, np.ceil(xb * W) / W))
+                    ya, yb = (int(np.clip(v * H, 0, H)) for v in (ya, np.ceil(yb * H) / H))
+                    return slice(ya, yb), slice(xa, xb)
                 m = np.ones((H, W), bool)
-                for x0, y0, x1, y1 in key:
-                    xa, xb = sorted((x0, x1))
-                    ya, yb = sorted((y0, y1))
-                    m[int(ya * H):int(np.ceil(yb * H)), int(xa * W):int(np.ceil(xb * W))] = False
+                if key[2]:
+                    m[:] = False
+                    m[span(*key[2])] = True
+                for r in key[0]:
+                    m[span(*r)] = False
                 self._exclusion_mask = m
         return self._exclusion_mask
 
@@ -129,6 +155,15 @@ class Tracker:
                 predicted: tuple[float, float] | None = None, gate: float = 1.0) -> Observation | None:
         t0 = time.perf_counter()
         t = time.monotonic() if t is None else t
+        x0, y0, x1, y1 = self.window
+        zoomed = (x0, y0, x1, y1) != (0.0, 0.0, 1.0, 1.0)
+        if zoomed:
+            fh, fw = frame_bgr.shape[:2]
+            frame_bgr = frame_bgr[int(y0 * fh):max(int(y0 * fh) + 2, int(round(y1 * fh))),
+                                  int(x0 * fw):max(int(x0 * fw) + 2, int(round(x1 * fw)))]
+            if predicted is not None:
+                predicted = tuple(float(v) for v in self.to_view(*predicted))
+            gate = gate / (x1 - x0)
         small = self.downscale(frame_bgr)
         hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
         self.small = small
@@ -137,6 +172,9 @@ class Tracker:
             obs = self._dark(small, hsv, t, predicted if self.projection else None, gate)
         else:
             obs = self._lit(small, hsv, t, predicted, gate)
+        if obs is not None and zoomed:          # back to frame coordinates
+            fx, fy = self.to_frame(obs.x, obs.y)
+            obs.x, obs.y, obs.r = float(fx), float(fy), obs.r * (x1 - x0)
         self.last_ms = (time.perf_counter() - t0) * 1000
         return obs
 
