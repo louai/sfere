@@ -157,8 +157,16 @@ TOOLS = [
      "projection), avoid_margin (degrees), dim_when_lost, lost_level, corners (4 [x, y] in 0..1 of the projector's "
      "frame: TL, TR, BR, BL), add_mask ([[x, y], ...]), delete_mask (number), clear_masks, test ('card', 'white' "
      "with the disc and masks dark against it, or 'off'), guides "
-     "(outline, corners, masks and disc on the wall). 'forget' (confirm=true) drops the measurements.",
-     _obj({"action": {"type": "string", "enum": ["status", "setup", "cancel", "forget"], "default": "status"},
+     "(outline, corners, masks and disc on the wall). 'forget' (confirm=true) drops the measurements. "
+     "Camera standing apart from the projector: camera_apart=true, camera_distance_m (camera to the projector's "
+     "lens), then 'setup_lens' with the camera near the projector's lens looking the same way, then the camera to "
+     "its place and 'setup'; both must see a surface that isn't flat (a corner). The ball is then placed in 3D, its "
+     "distance from its size: 'measure_ball' while the ball is held against the wall sets ball_diameter_mm. "
+     "camera_hfov_deg 0 = worked out. 'forget_lens' drops the setup near the lens.",
+     _obj({"action": {"type": "string", "enum": ["status", "setup", "setup_lens", "measure_ball", "cancel", "forget",
+                                                 "forget_lens"], "default": "status"},
+           "camera_apart": {"type": "boolean"}, "camera_distance_m": {"type": "number"},
+           "camera_hfov_deg": {"type": "number"}, "ball_diameter_mm": {"type": "number"},
            "enabled": {"type": "boolean"}, "ball_mask": {"type": "boolean"}, "mask_size": {"type": "number"},
            "nudge_disc_px": {"type": "array", "items": {"type": "number"}},
            "reset_disc_offset": {"type": "boolean"}, "latency_adjust_ms": {"type": "number"},

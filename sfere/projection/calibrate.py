@@ -17,6 +17,9 @@ lot of delay (this one: about 0.2 s) is no problem.
      surface isn't flat (a corner, a column, a ball) and the mapping follows the measurements;
      either way the measured area is split into flat faces and the rest
   6. color chart, three times at different heights: how the camera sees projected colors
+
+With mode "lens" (the camera near the projector's lens, for a camera that will stand somewhere
+else: rig.py), only steps 1, 3 and 5 run: the stripes are what the 3D setup needs.
 """
 from __future__ import annotations
 
@@ -30,6 +33,7 @@ import numpy as np
 
 from .colors import ColorModel
 from .mapping import Dense, Mapping, _pack as pack, find_surfaces
+from .rig import pairs_json
 from .patterns import (CHART_SHIFTS, GRIDS, GrayDecoder, MarkerReader, chart_colors, color_chart, correspondences,
                        gray_patterns, marker_grid, sample_patches)
 
@@ -76,9 +80,11 @@ class CalibrationError(Exception):
 
 class Calibrator:
     def __init__(self, proj_size: tuple[int, int], max_pattern_width: int = 1920, clock=time.monotonic,
-                 camera=None, recalibrate_ball=None, refresh: float = 60.0):
+                 camera=None, recalibrate_ball=None, refresh: float = 60.0, mode: str = "full"):
         """camera: (get, set) for the webcam's (exposure, gain), or None to leave it alone;
-        recalibrate_ball(): read the ball's color again if it's being tracked (True if it was)."""
+        recalibrate_ball(): read the ball's color again if it's being tracked (True if it was);
+        mode: "full", or "lens" for the stripes alone, with the camera near the projector's lens."""
+        self.mode = mode
         self.clock = clock
         self.camera = camera
         self.recalibrate_ball = recalibrate_ball
@@ -243,7 +249,8 @@ class Calibrator:
             raise CalibrationError("The camera can't see the projection. Point the camera at the wall, check "
                                    "that the output is on the projector, or raise the camera's exposure.")
         self.stripes = stripe_amplitude(white, area)
-        if self.stripes > STRIPES_STEADY and self.camera is not None:
+        lens = self.mode == "lens"
+        if self.stripes > STRIPES_STEADY and self.camera is not None and not lens:
             white = yield from self._steady_exposure(white, area)
             black = self._median((yield from self._capture(BLACK, 0.9)))
             if self.recalibrate_ball is not None:
@@ -289,7 +296,7 @@ class Calibrator:
         reader = MarkerReader()
         cam_pts, proj_pts = [], []
         first_id = 0
-        for gi, (cols, rows, off) in enumerate(GRIDS):
+        for gi, (cols, rows, off) in enumerate(() if lens else GRIDS):
             img, corners = marker_grid(self.pattern_size, cols, rows, off, first_id=first_id)
             first_id += len(corners)
             frames = self._agreeing((yield from self._capture(("image", img), settle, n=3)))
@@ -346,6 +353,15 @@ class Calibrator:
                        "cells": list(grid), "labels": pack(labels)}
         self.surface = surface
         self.message = f"Mapped: {mapping.points} points within {mapping.rms_px:.2f} camera pixels"
+        stripe_pairs = pairs_json(cam_d, proj_d, cells)
+        if lens:
+            self.result = {"version": 1, "mode": "lens", "proj_size": list(self.proj_size),
+                           "cam_size": list(self.cam_size), "pattern_size": list(self.pattern_size),
+                           "seen": surface["seen"], "stripe_pairs": stripe_pairs}
+            self.message = (f"Done near the lens: the camera saw {surface['seen']:.0%} of the projection. Now put "
+                            "the camera at its place and run the setup again")
+            self.pattern = BLACK
+            return
 
         # 4. how the camera sees projected colors
         self.message = "Measuring colors"
@@ -388,6 +404,8 @@ class Calibrator:
             "pairs": {"cam": np.concatenate(cam_pts).round(6).tolist() if cam_pts else [],
                       "proj": np.concatenate(proj_pts).round(6).tolist() if proj_pts else []},
             "surface": self.surface,
+            "pattern_size": list(self.pattern_size),
+            "stripe_pairs": stripe_pairs,
             "colors": colors.to_json(),
         }
         self.message = (f"Done: {self.markers_seen} of {self.markers_shown} markers, {mapping.points} points within "

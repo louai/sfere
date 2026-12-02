@@ -492,14 +492,16 @@ class App:
                 push(data)
 
     # ------------------------------------------------------------------ projection setup
-    def start_projection_setup(self) -> str:
-        """The automatic setup (sfere/projection): fullscreen on the projector first if needed. Returns
-        a problem to show, or ""."""
+    def start_projection_setup(self, mode: str = "full") -> str:
+        """The automatic setup (sfere/projection): fullscreen on the projector first if needed. mode
+        "lens": with the camera near the projector's lens, for a camera that stands apart. Returns a
+        problem to show, or ""."""
         if self.engine.video is not None:
             return "The setup needs the live camera: go back to the webcam first (Camera tab)."
         if self.projection.calibrating:
             return ""
         self.paused = False                 # the setup draws its patterns
+        self._setup_mode = mode
         if not self.fullscreen_monitor:
             target = self.preferred_monitor()
             if target is None:
@@ -541,7 +543,7 @@ class App:
                 return False
             return True
 
-        self.projection.start((fw, fh), self.fullscreen_monitor, info,
+        self.projection.start((fw, fh), self.fullscreen_monitor, info, mode=getattr(self, "_setup_mode", "full"),
                               camera=(get_exposure, set_exposure) if ctl else None,
                               recalibrate_ball=recalibrate_ball, refresh=self.display_fps())
 

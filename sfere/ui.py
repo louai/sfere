@@ -496,6 +496,7 @@ class Panels:
             if im.button("Keep it"):
                 im.close_current_popup()
             im.end_popup()
+        self._proj_apart()
         ch, on = im.checkbox("Projection mapping", proj.on)
         if ch:
             cfg["enabled"] = on
@@ -522,6 +523,75 @@ class Panels:
         self._proj_picture()
         self._proj_ball()
         self._proj_colors()
+
+    def _proj_apart(self):
+        """The camera standing away from the projector: a setup near the lens, then one from the
+        camera's place; the ball is then placed in 3D (sfere/projection/rig.py)."""
+        im, app = self.imgui, self.app
+        proj, cfg = app.projection, app.projection.cfg
+        ch, on = im.checkbox("The camera stands away from the projector", bool(cfg.get("camera_apart")))
+        if ch:
+            cfg["camera_apart"] = on
+        if im.is_item_hovered():
+            im.set_tooltip("Seen from a camera a meter from the projector, the ball sits in front of a different\n"
+                           "part of the wall than where the projector's light meets it. Two setups (one near the\n"
+                           "lens, one from the camera's place) put camera, projector and wall in 3D, and the ball's\n"
+                           "distance comes from its size.")
+        if not cfg.get("camera_apart"):
+            return
+        im.indent()
+        busy = proj.calibrating or app._setup_at is not None
+        self._hint("1. Put the camera right beside the projector's lens, looking where the projector looks, and run "
+                   "the setup near the lens (only the stripes, a few seconds). Again only if the projector moves.")
+        im.begin_disabled(busy)
+        if im.button("Set up near the lens"):
+            self.proj_msg = app.start_projection_setup("lens")
+        im.end_disabled()
+        im.same_line()
+        if proj.lens:
+            im.text_disabled(f"done {proj.lens.get('time', '')}, the camera saw {proj.lens.get('seen', 0):.0%} "
+                             "of the projection")
+            im.same_line()
+            if im.small_button("Forget##lens"):
+                proj.forget_lens()
+        else:
+            im.text_disabled("not yet")
+        self._hint("2. Put the camera at its place (it must still see the projection) and run the automatic "
+                   "setup above. Again whenever the camera moves. Both need a surface that isn't flat, like the "
+                   "corner of a room, or a box in front of the wall.")
+        im.set_next_item_width(self.px(160))
+        ch, v = im.input_float("Camera to the projector's lens (m)", float(cfg.get("camera_distance_m", 0.9)), 0.05,
+                               0.25, "%.2f")
+        if ch:
+            cfg["camera_distance_m"] = min(max(v, 0.05), 20.0)
+        im.set_next_item_width(self.px(160))
+        ch, v = im.input_float("The ball's diameter (mm)", float(cfg.get("ball_diameter_mm", 80.0)), 1.0, 5.0, "%.0f")
+        if ch:
+            cfg["ball_diameter_mm"] = min(max(v, 10.0), 500.0)
+        im.same_line()
+        im.begin_disabled(proj.rig is None)
+        if im.button("Measure it at the wall"):
+            self.proj_msg = proj.measure_ball_at_wall(app.last_ball)
+        im.end_disabled()
+        if im.is_item_hovered(im.HoveredFlags_.allow_when_disabled):
+            im.set_tooltip("Hold the ball against the wall, inside the projection, and press: its distance is then\n"
+                           "the wall's, so its size in the camera gives its diameter as the tracker reads it. This\n"
+                           "also makes up for an error in the measured distance above.")
+        im.set_next_item_width(self.px(160))
+        hfov = float(cfg.get("camera_hfov_deg", 0.0))
+        ch, v = im.input_float("The camera's field of view (°, 0 = measure)", hfov, 1.0, 5.0, "%.1f")
+        if ch:
+            cfg["camera_hfov_deg"] = min(max(v, 0.0), 170.0)
+        text = proj.rig_text()
+        if proj.rig is not None:
+            im.text_wrapped(text)
+            if proj._depth:
+                im.text_disabled(f"The ball is {proj._depth:.2f} m from the camera")
+        elif text and proj.calibrated:
+            im.push_style_color(im.Col_.text, (1, 0.6, 0.3, 1))
+            im.text_wrapped(f"Not in 3D yet: {text}. The ball is placed through the wall until then.")
+            im.pop_style_color()
+        im.unindent()
 
     def _proj_views(self):
         """The projector's picture and the camera's view side by side: drag a numbered corner in

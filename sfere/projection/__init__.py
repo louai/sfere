@@ -7,8 +7,11 @@ Projection is the hub the app, the control window and the agent tools share:
   - with that, the ball is placed where the projector reaches it, a dark disc keeps light off it
     (predicted ahead by the measured delay), and colors the camera could take for the ball are
     kept out of the effects and the output;
-  - the corner pin and masks shape the picture on the wall (by hand, with guides on the wall).
-Settings live in settings.toml [projection]; the measurements in projection.json next to it.
+  - the corner pin and masks shape the picture on the wall (by hand, with guides on the wall);
+  - a camera standing away from the projector (rig.py) needs a second setup near the lens: the ball
+    is then placed in 3D, its distance from its size.
+Settings live in settings.toml [projection]; the measurements in projection.json next to it (the
+setup near the lens in projection-lens.json).
 """
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ from ..fx.base import ScreenBall
 from .calibrate import Calibrator
 from .colors import ColorModel, avoid, default_bands
 from .mapping import Mapping, _unpack, apply_h, convex_quad, corner_pin
+from .rig import Rig, RigError, solve as solve_rig
 from .patterns import test_card
 
 DEFAULT_LATENCY = 0.15       # before the setup has measured it
@@ -34,6 +38,10 @@ RADIUS_HOLD_S = 8.0          # the disc's size lets go of a larger ball over thi
 
 def path():
     return settings_mod.PATH.parent / "projection.json"
+
+
+def lens_path():
+    return settings_mod.PATH.parent / "projection-lens.json"
 
 
 class Projection:
@@ -58,6 +66,14 @@ class Projection:
         self._last_disc = None          # (a, b, radius, time): kept a moment after the ball is lost
         self.last_mask = None           # (a, b, radius as a fraction of the width): the disc drawn last
         self.last_ball_proj = None      # where the ball is placed (projector coordinates)
+        self.lens: dict | None = None   # the setup near the projector's lens (camera apart)
+        self._rig: Rig | None = None
+        self._unit_rig: Rig | None = None   # solved at 1 m between camera and projector; scaled to the setting
+        self._rig_scale = None
+        self._rig_key = None
+        self.rig_error = ""
+        self._depth = None              # the ball's distance from the camera (m), smoothed; camera apart
+        self._depth_t = 0.0
         self._card = None
         self._guide_key = None
         self._guide_img = None
@@ -112,6 +128,11 @@ class Projection:
     def load(self) -> None:
         self.calib = self.mapping = self.colors = None
         self.surface = None
+        self._rig_key = None
+        try:
+            self.lens = json.loads(lens_path().read_text())
+        except (OSError, ValueError):
+            self.lens = None
         try:
             data = json.loads(path().read_text())
         except FileNotFoundError:
@@ -157,11 +178,22 @@ class Projection:
     def save(self) -> None:
         if self.calib is None or not self.can_save:
             return
-        p = path()
+        self._write(path(), self.calib)
+
+    @staticmethod
+    def _write(p, data) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.calib))
+        tmp.write_text(json.dumps(data))
         tmp.replace(p)
+
+    def forget_lens(self) -> None:
+        self.lens, self._rig_key = None, None
+        if self.can_save:
+            try:
+                lens_path().unlink()
+            except FileNotFoundError:
+                pass
 
     def forget(self) -> None:
         """Drop the measurements (the corner pin and masks stay)."""
@@ -173,12 +205,16 @@ class Projection:
                 pass
 
     # ------------------------------------------------------------------ automatic setup
-    def start(self, proj_size: tuple[int, int], display: str | None, camera_info: dict, **steady) -> Calibrator:
+    def start(self, proj_size: tuple[int, int], display: str | None, camera_info: dict, mode: str = "full",
+              **steady) -> Calibrator:
         """steady: camera=(get, set) of the webcam's exposure and gain, recalibrate_ball, refresh: let
-        the setup steady a DLP projector's colors for the camera (Calibrator)."""
-        if not self.cfg.get("steady_exposure", True):
+        the setup steady a DLP projector's colors for the camera (Calibrator). mode "lens": the setup
+        with the camera near the projector's lens (camera apart)."""
+        if not self.cfg.get("steady_exposure", True) or mode == "lens":
             steady.pop("camera", None)
-        self.calibrator = Calibrator(proj_size, **steady)
+        if mode == "lens":
+            steady.pop("recalibrate_ball", None)
+        self.calibrator = Calibrator(proj_size, mode=mode, **steady)
         self._calib_meta = {"display": display, "camera": camera_info, "time": time.strftime("%Y-%m-%d %H:%M")}
         self.last_result = ""
         return self.calibrator
@@ -203,7 +239,12 @@ class Projection:
             c.tick(now)
         if c.state == "running":
             return c.pattern
-        if c.state == "done" and c.result is not None:
+        if c.state == "done" and c.result is not None and c.mode == "lens":
+            self.lens = {**c.result, **self._calib_meta}
+            self._rig_key = None
+            if self.can_save:
+                self._write(lens_path(), self.lens)
+        elif c.state == "done" and c.result is not None:
             self.calib = {**c.result, **self._calib_meta}
             self.mapping = Mapping.from_json(self.calib["mapping"])
             self.colors = ColorModel.from_json(self.calib["colors"])
@@ -212,6 +253,11 @@ class Projection:
             self.save()
             self.cfg["enabled"] = True
             self._guide_key = None
+            self._rig_key = None
+            if self.cfg.get("camera_apart") and self.rig is None and self.rig_error:
+                c.message += f". The camera's place couldn't be worked out: {self.rig_error}"
+            elif self.rig is not None:
+                c.message += ". " + self.rig_text()
         self.last_result = c.message
         self.last_failed = c.state == "failed"
         self.calibrator = None
@@ -221,9 +267,107 @@ class Projection:
         if self.calibrator is not None:
             self.calibrator.shown(t)
 
+    # ------------------------------------------------------------------ camera apart: the rig in 3D
+    @property
+    def rig(self) -> Rig | None:
+        """The camera and projector in 3D (rig.py), when the camera stands apart and both setups are
+        done; worked out again when the measurements or the settings behind it change."""
+        cfg = self.cfg
+        if not cfg.get("camera_apart") or not self.calibrated:
+            self.rig_error = ""
+            return None
+        here = (self.calib or {}).get("stripe_pairs")
+        hfov = float(cfg.get("camera_hfov_deg", 0.0))
+        scale = (float(cfg.get("camera_distance_m", 0.9)), float(cfg.get("ball_diameter_mm", 80.0)) / 1000)
+        key = (id(self.calib), id(self.lens), hfov)
+        if key == self._rig_key:
+            if self._unit_rig is not None and scale != self._rig_scale:
+                self._rig, self._rig_scale = self._unit_rig.scaled(*scale), scale
+            return self._rig
+        self._rig_key, self._rig, self._unit_rig, self.rig_error = key, None, None, ""
+        if self.lens is None:
+            self.rig_error = "no setup near the projector's lens yet"
+        elif here is None:
+            self.rig_error = "the setup from the camera's place is from an older sfere: run it again"
+        elif list(self.lens.get("proj_size", [])) != list(self.calib.get("proj_size", [])) or \
+                list(self.lens.get("pattern_size", [])) != list(self.calib.get("pattern_size", [])):
+            self.rig_error = "the projector's resolution changed between the two setups: run both again"
+        elif list(self.lens.get("cam_size", [])) != list(self.calib.get("cam_size", [])):
+            self.rig_error = "the camera's resolution changed between the two setups: run both again"
+        else:
+            try:
+                self._unit_rig = solve_rig(self.lens["stripe_pairs"], here, tuple(self.calib["cam_size"]),
+                                           tuple(self.calib["proj_size"]), hfov, 1.0, scale[1])
+                self._rig, self._rig_scale = self._unit_rig.scaled(*scale), scale
+            except (RigError, ValueError, KeyError, cv2.error) as e:
+                self.rig_error = str(e)
+        self._depth = None
+        return self._rig
+
+    def rig_text(self) -> str:
+        rig = self.rig
+        if rig is None:
+            return self.rig_error
+        r = rig.report
+        x, y, z = r["camera_from_projector_m"]
+        side = f"{abs(x):.2f} m {'right' if x > 0 else 'left'}"
+        up = f"{abs(y):.2f} m {'below' if y > 0 else 'above'}"
+        ahead = f"{abs(z):.2f} m {'in front' if z > 0 else 'behind'}"
+        text = (f"The camera is {side}, {up} and {ahead} of the projector (seen from the projector); the wall is "
+                f"{r['wall_distance_m'][0]:.1f} to {r['wall_distance_m'][1]:.1f} m from the camera. Camera field of "
+                f"view {r['camera_hfov_deg']:.0f}°, projector {r['projector_hfov_deg']:.0f}°; the views fit within "
+                f"{r['camera_residual_px']:.1f} camera and {r['projector_residual_px']:.1f} projector pixels")
+        if "corner_angle_deg" in r:
+            text += f"; the corner measures {r['corner_angle_deg']:.0f}°"
+        return text
+
+    def _ball_depth(self, ball) -> float | None:
+        """The ball's distance from the camera, smoothed (camera apart)."""
+        rig = self.rig
+        if rig is None:
+            return None
+        now = time.monotonic()
+        if ball.state != "lost" and ball.r > 0 and now > self._depth_t:
+            d = float(rig.distance([[ball.x_now, ball.y_now]], ball.r)[0])
+            if self._depth is None:
+                self._depth = d
+            else:
+                k = min(1.0, (now - self._depth_t) / max(float(self.cfg.get("depth_smoothing_s", 0.15)), 1e-3))
+                self._depth = float(np.exp(np.log(self._depth) + (np.log(d) - np.log(self._depth)) * k))
+            self._depth_t = now
+        return self._depth
+
+    def _place(self, cam_pts, ball) -> np.ndarray:
+        """Camera points on the ball -> projector, plus the nudge that puts the disc on the ball: through
+        the rig at the ball's distance with the camera apart, else through the wall mapping."""
+        pts = np.asarray(cam_pts, np.float64).reshape(-1, 2)
+        d = self._ball_depth(ball)
+        if d is None:
+            return self.mapping.cam_to_proj(pts) + self.offset
+        return self.rig.to_projector(pts, np.full(len(pts), d))[0] + self.offset
+
+    def measure_ball_at_wall(self, ball) -> str:
+        """The ball held against the wall (camera apart): its distance is the wall's, so its apparent
+        size gives its diameter, as the tracker reads it. Returns what happened."""
+        rig = self.rig
+        if rig is None:
+            return "Needs both setups with the camera apart: " + (self.rig_error or "")
+        if ball.state == "lost" or ball.r <= 0:
+            return "The ball isn't being tracked"
+        d = float(rig.wall_distance([[ball.x_now, ball.y_now]])[0])
+        if not np.isfinite(d):
+            return "The wall wasn't measured where the ball is: hold it inside the projection"
+        diameter = 2 * ball.r * rig.cam_size[0] * (d - rig.ball_r) / rig.K[0, 0]
+        if not 0.01 < diameter < 0.5:
+            return f"That makes the ball {diameter * 1000:.0f} mm across, which can't be right: try again"
+        # (d - radius): the ball's center is a radius out from the wall; refine with the new radius
+        diameter = 2 * ball.r * rig.cam_size[0] * (d - diameter / 2) / rig.K[0, 0]
+        self.cfg["ball_diameter_mm"] = round(diameter * 1000, 1)
+        return f"The ball measures {diameter * 1000:.0f} mm across, {d:.2f} m from the camera"
+
     # ------------------------------------------------------------------ the ball
     def proj_point(self, cam_xy) -> np.ndarray:
-        """Camera -> projector, plus the nudge that puts the disc on the ball."""
+        """Camera -> projector, plus the nudge that puts the disc on the ball (through the wall)."""
         return self.mapping.cam_to_proj(np.asarray(cam_xy, np.float64).reshape(-1, 2))[0] + self.offset
 
     def ball_to_canvas(self, b, aspect: float, flip=(1.0, 1.0)) -> ScreenBall:
@@ -236,7 +380,7 @@ class Projection:
         c = np.array([b.x, b.y] if lead else [b.x_now, b.y_now], np.float64)
         rx, ry, dt = b.r, b.r * cw / ch, 0.05
         pts = np.array([c, c + (rx, 0), c - (rx, 0), c + (0, ry), c - (0, ry), c + (b.vx * dt, b.vy * dt)])
-        p = m.cam_to_proj(pts) + self.offset
+        p = self._place(pts, b)
         q = apply_h(self.warp_inv, p)
         s = np.c_[q[:, 0] * aspect, 1.0 - q[:, 1]]
         r = 0.25 * (np.hypot(*(s[1] - s[2])) + np.hypot(*(s[3] - s[4])))
@@ -275,14 +419,19 @@ class Projection:
         lead, spread = self.latency + extra, float(cfg.get("mask_spread_ms", 40.0)) / 1000
         a_cam = engine.predict(now + max(0.0, lead - spread))
         b_cam = engine.predict(now + lead + spread)
-        a, b = self.proj_point(a_cam), self.proj_point(b_cam)
+        a, b = self._place([a_cam, b_cam], ball)
         cw = self.mapping.cam_size[0]
         r_cam = max(float(ball.r), 1e-4)
         # The tracker sees less of the ball when fingers or light cover part of it; the disc mustn't
         # shrink with it (less disc, more light on the ball, less ball...): it keeps the largest
         # recent size and lets it go over several seconds.
         self._radius = max(r_cam, self._radius * float(np.exp(-dt / RADIUS_HOLD_S)))
-        r_proj = self._radius * cw * self.mapping.px_scale(a_cam) / self.mapping.proj_size[0]
+        rig, depth = self.rig, self._depth
+        if rig is not None and depth is not None:
+            # the ball's own size where the projector meets it, grown like the held radius
+            r_proj = rig.radius_at(a_cam, depth) * self._radius / r_cam
+        else:
+            r_proj = self._radius * cw * self.mapping.px_scale(a_cam) / self.mapping.proj_size[0]
         radius = r_proj * float(cfg.get("mask_size", 2.0)) + float(cfg.get("mask_margin", 0.006))
         self.last_mask = (a, b, radius)
         self._last_disc = (a, b, radius, now)
@@ -438,6 +587,10 @@ class Projection:
 
     def status(self, tracker_cfg=None) -> dict:
         out = {"enabled": self.on, "calibrated": self.calibrated, "summary": self.summary(),
+               "camera_apart": ({"lens_setup": self.lens.get("time") if self.lens else None,
+                                 "rig": self.rig_text() or None,
+                                 "ball_distance_m": round(self._depth, 2) if self._depth else None}
+                                if self.cfg.get("camera_apart") else None),
                "surface": self.surface_text() or None,
                "settings": {k: v for k, v in self.cfg.items()}, "test": self.test,
                "latency_ms": round(self.latency * 1000, 1)}

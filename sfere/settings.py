@@ -102,6 +102,14 @@ DEFAULTS: dict = {
         "avoid_margin": 10.0,  # degrees beyond the ball's hue tolerance
         "dim_when_lost": True,  # dim the projection while the ball is lost, so the camera can find it again
         "lost_level": 0.15,
+        # The camera away from the projector (sfere/projection/rig.py): a setup near the lens, then
+        # one from the camera's place, put both in 3D, and the ball's distance comes from its size
+        "camera_apart": False,
+        "camera_distance_m": 0.9,    # from the camera to the projector's lens, measured
+        "camera_hfov_deg": 0.0,      # the camera's horizontal field of view; 0 = worked out by the setup
+        "ball_diameter_mm": 80.0,    # set by "measure the ball at the wall" (it also absorbs the tracker's
+                                     # reading of the ball's size and an error in the distance above)
+        "depth_smoothing_s": 0.15,   # the ball's distance changes this smoothly
     },
     "ui": {
         # auto = on when a touch screen is connected: larger controls, finger scrolling, and

@@ -286,6 +286,16 @@ The setup also finds the flat faces among what it measured: in a corner, the two
 - **Only where the camera saw the projection land**: keeps light off whatever the projection spills past, such as beyond the edge of a wall or through a doorway;
 - **Only on these surfaces**: tick the faces to light, for example one wall of a corner.
 
+### The camera away from the projector
+
+The camera can stand somewhere else, for example on a tripod a meter from a projector on a desk. Seen from there, the ball sits in front of a different part of the wall than where the projector's light meets it, so sfere needs the camera, the projector and the wall in 3D. Tick **The camera stands away from the projector** in the Projection tab, enter the distance from the camera to the projector's lens, then:
+
+1. Put the camera right beside the projector's lens, looking where the projector looks, and press **Set up near the lens** (a few seconds of stripes). Do this again only if the projector moves.
+2. Put the camera at its place, still seeing the projection, and run the automatic setup as usual. Do this again whenever the camera moves.
+3. Hold the ball against the wall inside the projection and press **Measure it at the wall**: its size in the camera there gives its diameter, which also makes up for an error in the distance you entered.
+
+Both setups need a surface that isn't flat: the corner of a room, or a box or chair in front of the wall while setting up. sfere works out the camera's field of view itself (or enter it), and reports where it found the camera and the angle of the corner (about 90° means it all fits). The ball's distance from the camera comes from its apparent size, so keep the camera's resolution and zoom the same for both setups and the show.
+
 ### The picture on the wall
 
 The tab shows two views: **the projector's picture**, exactly what goes to the projector, and **what the camera sees**, with the projection's outline drawn on it.

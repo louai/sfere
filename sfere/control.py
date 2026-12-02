@@ -460,16 +460,23 @@ class Commands:
                        avoid_margin: float | None = None, dim_when_lost: bool | None = None,
                        lost_level: float | None = None, corners: list | None = None, reset_corners: bool | None = None,
                        add_mask: list | None = None, delete_mask: int | None = None, clear_masks: bool | None = None,
-                       test: str | None = None, guides: bool | None = None, light=None, confirm: bool = False):
+                       test: str | None = None, guides: bool | None = None, light=None,
+                       camera_apart: bool | None = None, camera_distance_m: float | None = None,
+                       camera_hfov_deg: float | None = None, ball_diameter_mm: float | None = None,
+                       confirm: bool = False):
         """Front projection: run the automatic setup and change how the picture meets the wall."""
         app, proj = self.app, self.app.projection
         cfg = proj.cfg
         out = {}
-        if action == "setup":
-            problem = app.start_projection_setup()
+        if action in ("setup", "setup_lens"):
+            problem = app.start_projection_setup("lens" if action == "setup_lens" else "full")
             if problem:
                 raise CommandError(problem)
             out["started"] = True
+        elif action == "measure_ball":
+            out["measured"] = proj.measure_ball_at_wall(app.last_ball)
+        elif action == "forget_lens":
+            proj.forget_lens()
         elif action == "cancel":
             proj.cancel()
         elif action == "forget":
@@ -477,13 +484,18 @@ class Commands:
                 raise CommandError("this drops the measured mapping, delay and colors; repeat with confirm=true")
             proj.forget()
         elif action != "status":
-            raise CommandError("action is one of status, setup, cancel, forget")
+            raise CommandError("action is one of status, setup, setup_lens, measure_ball, cancel, forget, forget_lens")
+        if camera_apart is not None:
+            cfg["camera_apart"] = bool(camera_apart)
         for key, v in (("enabled", enabled), ("ball_mask", ball_mask), ("lead_visuals", lead_visuals),
                        ("avoid_colors", avoid_colors), ("dim_when_lost", dim_when_lost)):
             if v is not None:
                 cfg[key] = bool(v)
         for key, v, lo, hi in (("mask_size", mask_size, 1.0, 4.0), ("latency_adjust_ms", latency_adjust_ms, -150, 150),
-                               ("avoid_margin", avoid_margin, 0.0, 40.0), ("lost_level", lost_level, 0.0, 0.6)):
+                               ("avoid_margin", avoid_margin, 0.0, 40.0), ("lost_level", lost_level, 0.0, 0.6),
+                               ("camera_distance_m", camera_distance_m, 0.05, 20.0),
+                               ("camera_hfov_deg", camera_hfov_deg, 0.0, 170.0),
+                               ("ball_diameter_mm", ball_diameter_mm, 10.0, 500.0)):
             if v is not None:
                 cfg[key] = min(max(float(v), lo), hi)
         fw, fh = app.glfw.get_framebuffer_size(app.out_win)

@@ -1,0 +1,222 @@
+"""The camera apart from the projector (sfere/projection/rig.py): a projector lighting a room's
+corner in 3D, a camera near its lens and the same camera a meter away; the rig they give places a
+ball floating in front of the wall where the projector's light meets it."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from sfere.projection import Projection
+from sfere.projection.rig import RigError, intrinsics, pairs_json, solve
+from sfere.ballfilter import BallState
+
+from test_projection import World, run_setup
+
+D = 2.5          # the corner's crease is this far in front of the projector
+
+
+def look(at, frm, up=(0.0, 1.0, 0.0)):
+    """World -> camera rotation for a camera at `frm` looking at `at` (y down)."""
+    z = np.asarray(at, float) - np.asarray(frm, float)
+    z /= np.linalg.norm(z)
+    x = np.cross(up, z)
+    x /= np.linalg.norm(x)
+    return np.stack([x, np.cross(z, x), z])
+
+
+class Cam:
+    def __init__(self, C, R, size, hfov):
+        self.C, self.R, self.size = np.asarray(C, float), R, size
+        self.K = intrinsics(size, hfov)
+
+    def project(self, X):
+        Xc = (np.asarray(X, float) - self.C) @ self.R.T
+        px = Xc[:, :2] / Xc[:, 2:3] * (self.K[0, 0], self.K[1, 1]) + (self.K[0, 2], self.K[1, 2])
+        return px / self.size, Xc[:, 2]
+
+    def rays(self, pts):
+        px = np.asarray(pts, float).reshape(-1, 2) * self.size
+        d = np.c_[(px[:, 0] - self.K[0, 2]) / self.K[0, 0], (px[:, 1] - self.K[1, 2]) / self.K[1, 1], np.ones(len(px))]
+        return d @ self.R
+
+
+def hit(C, d, flat=False):
+    """Rays from C along d onto two walls meeting at 90° (x - z = -D for x <= 0, x + z = D for
+    x >= 0), or one flat wall z = D."""
+    if flat:
+        t = (D - C[2]) / np.where(np.abs(d[:, 2]) > 1e-9, d[:, 2], np.nan)
+        return np.where((t > 0)[:, None], C + t[:, None] * d, np.nan)
+    out = np.full((len(d), 3), np.nan)
+    best = np.full(len(d), np.inf)
+    for s in (-1, 1):
+        den = s * d[:, 0] + d[:, 2]
+        with np.errstate(all="ignore"):
+            t = (D - (s * C[0] + C[2])) / den
+        X = C + t[:, None] * d
+        ok = (t > 0) & (s * X[:, 0] >= -1e-9) & (t < best)
+        out[ok], best[ok] = X[ok], t[ok]
+    return out
+
+
+def make_rig(cam_at=(-0.6, 0.6, 0.0), lens_at=(0.0, 0.04, 0.02), proj_size=(1280, 720), cam_size=(1280, 720)):
+    P = Cam((0, 0, 0), np.eye(3), proj_size, 45.0)
+    A = Cam(lens_at, look((0.05, 0.0, D), lens_at), cam_size, 70.0)
+    B = Cam(cam_at, look((0.0, 0.0, D * 0.8), cam_at), cam_size, 70.0)
+    return P, A, B
+
+
+def cell_pairs(P, C, flat=False, noise=0.3, seed=0, cell=8):
+    """What a setup keeps: every projector cell's center, where camera C saw it."""
+    w, h = P.size
+    cc, rr = np.meshgrid(np.arange((w - 1) // cell + 1), np.arange((h - 1) // cell + 1))
+    cells = np.c_[cc.ravel(), rr.ravel()]
+    proj = np.c_[np.minimum((cells[:, 0] + 0.5) * cell, w) / w, np.minimum((cells[:, 1] + 0.5) * cell, h) / h]
+    c, z = C.project(hit(P.C, P.rays(proj), flat))
+    ok = np.isfinite(c).all(1) & (z > 0) & (c >= 0).all(1) & (c <= 1).all(1)
+    c = c + np.random.default_rng(seed).normal(0, noise / C.size[0], c.shape)
+    return pairs_json(c[ok], proj[ok], cells[ok])
+
+
+def ball_error(rig, P, B, n=200, seed=4, size_noise=0.0):
+    """Projector pixels between where the rig puts balls 0.8-2 m from the projector and where they are."""
+    rng = np.random.default_rng(seed)
+    errs = []
+    for _ in range(n):
+        pp = rng.uniform(0.15, 0.85, 2)
+        X = P.rays(pp)[0]
+        X = X / np.linalg.norm(X) * rng.uniform(0.8, 2.0)
+        c, _ = B.project(X[None])
+        r = B.K[0, 0] * rig.ball_r / np.linalg.norm(X - B.C) / B.size[0] * (1 + rng.normal(0, size_noise))
+        p, _, _ = rig.ball(c[0], r)
+        errs.append(np.linalg.norm((p - pp) * P.size))
+    return np.array(errs)
+
+
+@pytest.mark.parametrize("hfov", [70.0, 0.0])
+def test_rig_places_a_ball_in_front_of_the_wall(hfov):
+    P, A, B = make_rig()
+    rig = solve(cell_pairs(P, A, seed=1), cell_pairs(P, B, seed=2), B.size, P.size, hfov,
+                float(np.linalg.norm(B.C)), 0.08)
+    r = rig.report
+    print(f"\n{r}")
+    assert abs(r["camera_hfov_deg"] - 70.0) < 1.5
+    assert np.allclose(r["camera_from_projector_m"], [-0.6, 0.6, 0.0], atol=0.03)
+    assert abs(r["corner_angle_deg"] - 90) < 3
+    err = ball_error(rig, P, B)
+    print(f"ball: median {np.median(err):.1f} p95 {np.percentile(err, 95):.1f} projector px")
+    assert np.median(err) < 4 and np.percentile(err, 95) < 8
+
+
+def test_rig_scales_and_survives_a_trip_through_json():
+    P, A, B = make_rig(cam_at=(0.9, 0.3, 0.2))
+    a, b = cell_pairs(P, A, seed=1), cell_pairs(P, B, seed=2)
+    unit = solve(a, b, B.size, P.size, 70.0, 1.0, 0.08)
+    true = float(np.linalg.norm(B.C))
+    rig = unit.scaled(true, 0.08)
+    assert np.allclose(rig.report["camera_from_projector_m"], [0.9, 0.3, 0.2], atol=0.03)
+    assert np.median(ball_error(rig, P, B)) < 4
+    again = type(rig).from_json(rig.to_json())
+    assert np.median(ball_error(again, P, B)) < 4
+    # a 10 % error in the measured distance misplaces the ball; measuring the ball at the wall
+    # (its diameter as the rig sees it) puts it back
+    off = unit.scaled(true * 1.1, 0.08)
+    assert np.median(ball_error(off, P, B)) > 20
+    c, _ = B.project(hit(P.C, P.rays([[0.6, 0.5]]))[:1])
+    X = hit(P.C, P.rays([[0.6, 0.5]]))[0]
+    r_seen = B.K[0, 0] * 0.04 / (np.linalg.norm(X - B.C) - 0.04) / B.size[0]
+    d = float(off.wall_distance(c)[0])
+    diameter = 2 * r_seen * B.size[0] * (d - 0.04 * 1.1) / off.K[0, 0]
+    fixed = unit.scaled(true * 1.1, diameter)
+    errs = []
+    rng = np.random.default_rng(8)
+    for _ in range(100):
+        pp = rng.uniform(0.15, 0.85, 2)
+        X = P.rays(pp)[0]
+        X = X / np.linalg.norm(X) * rng.uniform(0.8, 2.0)
+        cc, _ = B.project(X[None])
+        p, _, _ = fixed.ball(cc[0], B.K[0, 0] * 0.04 / np.linalg.norm(X - B.C) / B.size[0])
+        errs.append(np.linalg.norm((p - pp) * P.size))
+    assert np.median(errs) < 6
+
+
+def test_rig_refuses_what_it_cant_work_out():
+    P, A, B = make_rig()
+    with pytest.raises(RigError, match="flat"):
+        solve(cell_pairs(P, A, True, seed=1), cell_pairs(P, B, True, seed=2), B.size, P.size, 70.0, 0.85, 0.08)
+    with pytest.raises(RigError, match="flat wall"):        # the camera didn't move
+        solve(cell_pairs(P, A, seed=1), cell_pairs(P, A, seed=2), B.size, P.size, 70.0, 0.85, 0.08)
+    far = make_rig(cam_at=(3.0, 0.0, -5.0))[2]
+    far.R = look((10.0, 0.0, -5.0), far.C)      # looking away
+    with pytest.raises(RigError, match="share only"):
+        solve(cell_pairs(P, A, seed=1), cell_pairs(P, far, seed=2), B.size, P.size, 70.0, 0.85, 0.08)
+
+
+def world_for(P, C):
+    """A simulated camera C seeing the projector P light the corner."""
+    def cam_to_proj(c):
+        X = hit(C.C, C.rays(c))
+        p, z = P.project(np.nan_to_num(X, nan=1e6))
+        bad = ~np.isfinite(X).all(1) | (z <= 0)
+        p[bad] = -1.0
+        return p
+    return World(k1=0.0, corner=cam_to_proj, proj_size=P.size, cam_size=C.size)
+
+
+def test_two_setups_with_the_camera_moved(tmp_path, monkeypatch):
+    """The whole thing: the setup near the lens, the camera moved, the usual setup; Projection then
+    places the ball through the rig."""
+    from sfere import settings as settings_mod
+    monkeypatch.setattr(settings_mod, "PATH", tmp_path / "settings.toml")
+    P, A, B = make_rig()
+    s = settings_mod.load()
+    s["projection"].update(camera_apart=True, camera_distance_m=float(np.linalg.norm(B.C)), ball_diameter_mm=80.0)
+    proj = Projection(s)
+    proj.start(P.size, "sim", {}, mode="lens")
+    run_setup(world_for(P, A), proj.calibrator)
+    proj.tick(0.0)
+    assert proj.lens is not None and proj.lens["seen"] > 0.8, proj.last_result
+    assert (tmp_path / "projection-lens.json").exists() and not proj.calibrated
+    proj.start(P.size, "sim", {})
+    run_setup(world_for(P, B), proj.calibrator)
+    proj.tick(0.0)
+    assert proj.calibrated, proj.last_result
+    rig = proj.rig
+    print(f"\n{proj.last_result}\n{proj.rig_error}")
+    assert rig is not None
+    assert np.allclose(rig.report["camera_from_projector_m"], [-0.6, 0.6, 0.0], atol=0.06)
+    err = ball_error(rig, P, B)
+    print(f"ball: median {np.median(err):.1f} p95 {np.percentile(err, 95):.1f} projector px "
+          f"({P.size[0]} wide)")
+    assert np.median(err) < 8
+    # through Projection, as the show does: ball_to_canvas and the disc
+    X = P.rays([[0.4, 0.45]])[0]
+    X = X / np.linalg.norm(X) * 1.4
+    c, _ = B.project(X[None])
+    r = B.K[0, 0] * 0.04 / np.linalg.norm(X - B.C) / B.size[0]
+    ball = BallState(x=c[0, 0], y=c[0, 1], x_now=c[0, 0], y_now=c[0, 1], r=r, visible=1.0, state="tracking")
+    sb = proj.ball_to_canvas(ball, P.size[0] / P.size[1])
+    assert abs(sb.u - 0.4) * P.size[0] < 12 and abs((1 - sb.v) - 0.45) * P.size[1] < 12
+    assert abs(proj._depth - np.linalg.norm(X - B.C)) < 0.1
+
+    class Eng:
+        def predict(self, t):
+            return c[0]
+    seg, shape = proj.ball_mask(Eng(), ball, 0.0, 1 / 60, P.size)
+    assert abs(seg[0] - 0.4) * P.size[0] < 12
+    true_r = 0.04 / 1.4 * P.K[0, 0]          # the ball's radius in projector pixels
+    assert shape[0] == pytest.approx(true_r * s["projection"]["mask_size"] + 0.006 * P.size[0], rel=0.15)
+    # the camera left beside the projector: the wall mapping alone would miss by far more
+    wall = proj.mapping.cam_to_proj(c)[0]
+    assert np.linalg.norm((wall - (0.4, 0.45)) * P.size) > 60
+    # measuring the ball against the wall gives back its diameter
+    Xw = hit(P.C, P.rays([[0.6, 0.5]]))[0]
+    Xb = Xw + (B.C - Xw) / np.linalg.norm(B.C - Xw) * 0.04
+    cw, _ = B.project(Xb[None])
+    rw = B.K[0, 0] * 0.04 / np.linalg.norm(Xb - B.C) / B.size[0]
+    held = BallState(x=cw[0, 0], y=cw[0, 1], x_now=cw[0, 0], y_now=cw[0, 1], r=rw, visible=1.0, state="tracking")
+    msg = proj.measure_ball_at_wall(held)
+    print(msg)
+    assert s["projection"]["ball_diameter_mm"] == pytest.approx(80.0, rel=0.1)
+    # loading again finds both setups
+    again = Projection(s)
+    assert again.lens is not None and again.rig is not None
