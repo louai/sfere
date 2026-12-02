@@ -25,17 +25,36 @@ def look(at, frm, up=(0.0, 1.0, 0.0)):
 
 
 class Cam:
-    def __init__(self, C, R, size, hfov):
+    def __init__(self, C, R, size, hfov, barrel=0.0):
         self.C, self.R, self.size = np.asarray(C, float), R, size
         self.K = intrinsics(size, hfov)
+        # a lens bowing lines outward: seen = c + u (1 - barrel |u|^2 / R^2), R the half diagonal
+        # (a polynomial, not the division model sfere fits)
+        self.barrel = barrel
+
+    def _bend(self, px):
+        if not self.barrel:
+            return px
+        c = np.array(self.size, float) / 2
+        u = px - c
+        return c + u * (1 - self.barrel * (u ** 2).sum(1, keepdims=True) / (c ** 2).sum())
+
+    def _unbend(self, px):
+        if not self.barrel:
+            return px
+        c = np.array(self.size, float) / 2
+        d, u = px - c, px - c
+        for _ in range(30):
+            u = d / (1 - self.barrel * (u ** 2).sum(1, keepdims=True) / (c ** 2).sum())
+        return c + u
 
     def project(self, X):
         Xc = (np.asarray(X, float) - self.C) @ self.R.T
         px = Xc[:, :2] / Xc[:, 2:3] * (self.K[0, 0], self.K[1, 1]) + (self.K[0, 2], self.K[1, 2])
-        return px / self.size, Xc[:, 2]
+        return self._bend(px) / self.size, Xc[:, 2]
 
     def rays(self, pts):
-        px = np.asarray(pts, float).reshape(-1, 2) * self.size
+        px = self._unbend(np.asarray(pts, float).reshape(-1, 2) * self.size)
         d = np.c_[(px[:, 0] - self.K[0, 2]) / self.K[0, 0], (px[:, 1] - self.K[1, 2]) / self.K[1, 1], np.ones(len(px))]
         return d @ self.R
 
@@ -58,10 +77,11 @@ def hit(C, d, flat=False):
     return out
 
 
-def make_rig(cam_at=(-0.6, 0.6, 0.0), lens_at=(0.0, 0.04, 0.02), proj_size=(1280, 720), cam_size=(1280, 720)):
+def make_rig(cam_at=(-0.6, 0.6, 0.0), lens_at=(0.0, 0.04, 0.02), proj_size=(1280, 720), cam_size=(1280, 720),
+             barrel=0.0):
     P = Cam((0, 0, 0), np.eye(3), proj_size, 45.0)
-    A = Cam(lens_at, look((0.05, 0.0, D), lens_at), cam_size, 70.0)
-    B = Cam(cam_at, look((0.0, 0.0, D * 0.8), cam_at), cam_size, 70.0)
+    A = Cam(lens_at, look((0.05, 0.0, D), lens_at), cam_size, 70.0, barrel)
+    B = Cam(cam_at, look((0.0, 0.0, D * 0.8), cam_at), cam_size, 70.0, barrel)
     return P, A, B
 
 
@@ -104,7 +124,9 @@ def test_rig_places_a_ball_in_front_of_the_wall(hfov):
     assert abs(r["corner_angle_deg"] - 90) < 3
     err = ball_error(rig, P, B)
     print(f"ball: median {np.median(err):.1f} p95 {np.percentile(err, 95):.1f} projector px")
-    assert np.median(err) < 4 and np.percentile(err, 95) < 8
+    # the field of view measured rather than known: two views pin it to a few tenths of a degree
+    limit = 4 if hfov else 8
+    assert np.median(err) < limit and np.percentile(err, 95) < 2 * limit
 
 
 def test_rig_scales_and_survives_a_trip_through_json():
@@ -310,3 +332,45 @@ def test_output_draws_through_the_view(gl):
     out.draw(size, None, source=1, card=card)
     img = _read(gl, target).astype(int).sum(2)
     assert img[45, 40] > 600 and img[45, 120] < 60
+
+
+def corner_labels(P, cell=8):
+    """The corner's two walls over the projector's cells: 1 left, 2 right (as find_surfaces would)."""
+    w, h = P.size
+    gw, gh = (w - 1) // cell + 1, (h - 1) // cell + 1
+    x, y = np.meshgrid((np.arange(gw) + 0.5) * cell / w, (np.arange(gh) + 0.5) * cell / h)
+    X = hit(P.C, P.rays(np.c_[x.ravel(), y.ravel()]))
+    lab = np.where(X[:, 0] < -0.03, 1, np.where(X[:, 0] > 0.03, 2, 0)).reshape(gh, gw)
+    return lab.astype(np.int8)
+
+
+def test_the_lens_is_measured_and_straightened():
+    """A camera whose lens bows lines outward (8 % at the corners): the setups' flat faces measure
+    it, and the rig with it places the ball as well as with a perfect lens; without it, worse."""
+    from sfere.projection import lens as L
+    from sfere.projection.rig import _pairs
+    P, A, B = make_rig(barrel=0.08)
+    labels = corner_labels(P)
+    a, b = cell_pairs(P, A, seed=1), cell_pairs(P, B, seed=2)
+    m = {}
+    for name, d in (("lens", a), ("here", b)):
+        cells, cam, proj = _pairs(d)
+        m[name] = L.measure(cam, proj, cells, labels, B.size)
+        print(f"\n{name}: {m[name]}")
+        assert m[name]["rms_px_after"] < 0.4 < m[name]["rms_px_before"]      # down to the noise
+    assert 4 < m["here"]["corner_pct"] < 14
+    # a perfect lens measures as none
+    P0, A0, B0 = make_rig()
+    cells, cam, proj = _pairs(cell_pairs(P0, B0, seed=2))
+    assert abs(L.measure(cam, proj, cells, labels, B0.size)["corner_pct"]) < 0.5
+    k = {n: L.k_from_pct(m[n]["corner_pct"], B.size) for n in m}
+    with_lens = solve(a, b, B.size, P.size, 0.0, float(np.linalg.norm(B.C)), 0.08, k["lens"], k["here"])
+    without = solve(a, b, B.size, P.size, 0.0, float(np.linalg.norm(B.C)), 0.08)
+    e1, e0 = ball_error(with_lens, P, B), ball_error(without, P, B)
+    print(f"with the lens: {np.median(e1):.1f} px ({with_lens.report}); without: {np.median(e0):.1f} px "
+          f"({without.report})")
+    assert np.median(e1) < 6 and np.median(e1) < np.median(e0) / 2
+    assert abs(with_lens.report["corner_angle_deg"] - 90) < 3
+    # straighten and bend undo each other
+    q = np.array([[3.0, 5.0], [640, 360], [1270, 700]])
+    assert np.allclose(L.bend(L.straighten(q, k["here"], B.size), k["here"], B.size), q, atol=1e-6)

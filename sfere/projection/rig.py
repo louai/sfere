@@ -26,6 +26,8 @@ import warnings
 import cv2
 import numpy as np
 
+from .lens import straighten
+
 
 
 def intrinsics(cam_size, hfov_deg: float) -> np.ndarray:
@@ -55,7 +57,7 @@ SURFACE_GRID = (96, 54)      # cells across and down the projector's frame for t
 class Rig:
     def __init__(self, K: np.ndarray, R: np.ndarray, t: np.ndarray, M: np.ndarray, proj_size, wall: np.ndarray,
                  ball_diameter_m: float, cam_size, report: dict | None = None, surface: np.ndarray | None = None,
-                 crease: np.ndarray | None = None):
+                 crease: np.ndarray | None = None, dist_k: float = 0.0):
         self.K = np.asarray(K, np.float64)          # the camera (at its place)
         self.R, self.t = np.asarray(R, np.float64), np.asarray(t, np.float64).reshape(3)   # X_cam = R X_A + t (m)
         self.M = np.asarray(M, np.float64)          # 3x4: a point in frame A -> projector pixels
@@ -64,6 +66,7 @@ class Rig:
         self.wall = wall                            # (rows, cols): camera -> wall distance (m), NaN unknown
         self.ball_r = ball_diameter_m / 2
         self.report = report or {}
+        self.dist_k = float(dist_k)                 # the camera's lens (lens.py), at its place
         self.proj_center = np.linalg.solve(self.M[:, :3], -self.M[:, 3])     # the projector's lens, in frame A
         # the projector's axes (x right, y down, z forward), from M's rows: M[:, :3] = s K R, s > 0
         # since the wall is in front, K upper triangular with a positive diagonal
@@ -103,11 +106,25 @@ class Rig:
         j = np.clip((p[:, 0] * gw).astype(int), 0, gw - 1)
         return self.wall[i, j]
 
+    def _cam_rays(self, cam_xy) -> np.ndarray:
+        """Camera points (0..1, as seen) -> normalized pinhole coordinates, the lens straightened."""
+        px = straighten(np.asarray(cam_xy, np.float64).reshape(-1, 2) * self.cam_size, self.dist_k, self.cam_size)
+        return _rays(self.K, px / self.cam_size, self.cam_size)
+
+    def seen_radius_px(self, cam_xy, r_norm) -> np.ndarray:
+        """A ball's apparent radius (r_norm, a fraction of the frame width) in pinhole pixels: the lens
+        shrinks or swells things toward the picture's edges."""
+        c = np.asarray(cam_xy, np.float64).reshape(-1, 2) * self.cam_size
+        r = np.broadcast_to(np.asarray(r_norm, np.float64) * self.cam_size[0], (len(c),))[:, None]
+        a = straighten(c - np.c_[r, 0 * r], self.dist_k, self.cam_size)
+        b = straighten(c + np.c_[r, 0 * r], self.dist_k, self.cam_size)
+        return np.linalg.norm(b - a, axis=1) / 2
+
     def distance(self, cam_xy, r_norm) -> np.ndarray:
         """The ball's distance from the camera (m): from its apparent radius (r_norm, a fraction of the
         frame width), no closer than 0.3 m and never behind the wall."""
-        f, w = self.K[0, 0], self.cam_size[0]
-        d = f * self.ball_r / np.maximum(np.asarray(r_norm, np.float64) * w, 0.5)
+        f = self.K[0, 0]
+        d = f * self.ball_r / np.maximum(self.seen_radius_px(cam_xy, r_norm), 0.5)
         wall = self.wall_distance(cam_xy)
         lim = np.where(np.isfinite(wall), wall - self.ball_r, np.inf)
         return np.clip(np.minimum(d, lim), 0.3, None)
@@ -115,7 +132,7 @@ class Rig:
     def to_projector(self, cam_xy, dist_m) -> tuple[np.ndarray, np.ndarray]:
         """Points seen by the camera at these distances -> projector coordinates (0..1), and the points
         in frame A."""
-        n = _rays(self.K, cam_xy, self.cam_size)
+        n = self._cam_rays(cam_xy)
         d = np.c_[n, np.ones(len(n))]
         X = d / np.linalg.norm(d, axis=1, keepdims=True) * np.asarray(dist_m, np.float64).reshape(-1, 1)
         XA = (X - self.t) @ self.R                     # R^T (X - t), row-wise
@@ -147,7 +164,7 @@ class Rig:
                 rep[key] = [round(float(v) * k, 3) for v in rep[key]]
         return Rig(self.K, self.R, self.t * k, self.M @ np.diag([1 / k, 1 / k, 1 / k, 1.0]), self.proj_size,
                    self.wall * k, ball_diameter_m, self.cam_size, rep,
-                   None if self.surface is None else self.surface * k, self.crease)
+                   None if self.surface is None else self.surface * k, self.crease, self.dist_k)
 
     def radius_at(self, cam_xy, dist_m: float) -> float:
         """The ball's radius where the projector meets it, as a fraction of the projector's width."""
@@ -158,13 +175,13 @@ class Rig:
                 "proj_size": list(self.proj_size), "cam_size": list(self.cam_size), "wall": _pack(self.wall),
                 "ball_diameter_m": self.ball_r * 2, "report": self.report,
                 "surface": None if self.surface is None else _pack(self.surface),
-                "crease": None if self.crease is None else self.crease.tolist()}
+                "crease": None if self.crease is None else self.crease.tolist(), "dist_k": self.dist_k}
 
     @classmethod
     def from_json(cls, d: dict, ball_diameter_m: float | None = None) -> "Rig":
         return cls(d["K"], d["R"], d["t"], d["M"], d["proj_size"], _unpack(d["wall"]),
                    ball_diameter_m or d.get("ball_diameter_m", 0.1), d["cam_size"], d.get("report"),
-                   _unpack(d["surface"]) if d.get("surface") else None, d.get("crease"))
+                   _unpack(d["surface"]) if d.get("surface") else None, d.get("crease"), d.get("dist_k", 0.0))
 
 
 class RigError(Exception):
@@ -201,7 +218,7 @@ def _pairs(d: dict):
 
 
 def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline_m: float,
-          ball_diameter_m: float) -> Rig:
+          ball_diameter_m: float, k_lens: float = 0.0, k_here: float = 0.0) -> Rig:
     """The camera and projector in 3D, from the stripe measurements (pairs_json) of the setup near
     the projector's lens (`lens`) and of the setup from the camera's place (`here`).
 
@@ -209,7 +226,8 @@ def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline
     stereo pair: their relative pose (an essential matrix), the wall in 3D, and then the projector
     as a camera fit to those 3D points. The camera needn't be exactly at the lens for the first
     setup; close to it keeps the projector's whole picture in view. The wall must not be flat (a
-    corner, or something standing in front of it during both setups)."""
+    corner, or something standing in front of it during both setups). k_lens, k_here: the camera's
+    lens in each setup (lens.py)."""
     ca, pa_cam, _ = _pairs(lens)
     cb, pb_cam, pb = _pairs(here)
     ka, kb = ca[:, 1] * 100000 + ca[:, 0], cb[:, 1] * 100000 + cb[:, 0]
@@ -218,6 +236,8 @@ def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline
         raise RigError(f"the two setups share only {len(common)} measured points: the camera must see the "
                        "projection from both places")
     px_a, px_b, proj = pa_cam[ia] * cam_size, pb_cam[ib] * cam_size, pb[ib]
+    raw_b = pb_cam[ib]                          # as seen: the wall's distance is looked up by these
+    px_a, px_b = straighten(px_a, k_lens, cam_size), straighten(px_b, k_here, cam_size)
     # a flat wall (or a camera turned but not moved) lines up both views through one homography:
     # then the camera's position can't be told apart from its turn
     H, h_in = cv2.findHomography(px_a, px_b, cv2.RANSAC, 1.5)
@@ -232,14 +252,14 @@ def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline
     rel = _relative(K_lens, K, px_a, px_b, cam_size)
     if rel is None:
         raise RigError("the two setups don't fit together")
-    R, t, inl, good, nA, nB, _ = rel
+    R, t, inl, good, nA, nB, _, _ = rel
     if inl.mean() < 0.5:     # a rig from a few of the points would cover a sliver of the wall
         raise RigError(f"only {inl.mean():.0%} of the points from the two setups fit together: did the camera move "
                        "during one of them?")
     if good.mean() < 0.6:
         raise RigError("the camera's two positions can't be worked out: did both setups see the same projection?")
     t = t.ravel()
-    a, b, pp = nA[inl][good], nB[inl][good], proj[inl][good]
+    a, b, pp, rb = nA[inl][good], nB[inl][good], proj[inl][good], raw_b[inl][good]
     da, db = np.c_[a, np.ones(len(a))] @ R.T, np.c_[b, np.ones(len(b))]
     cosang = (da * db).sum(1) / np.linalg.norm(da, axis=1) / np.linalg.norm(db, axis=1)
     if np.degrees(np.arccos(np.clip(np.median(cosang), -1, 1))) < 2.0:
@@ -249,7 +269,7 @@ def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline
     XA = (Xh[:3] / Xh[3]).T
     XB = XA @ R.T + t
     front = (XA[:, 2] > 0) & (XB[:, 2] > 0)
-    XA, XB, b, pp = XA[front], XB[front], b[front], pp[front]
+    XA, XB, b, pp, rb = XA[front], XB[front], b[front], pp[front], rb[front]
     if len(XA) < 30:
         raise RigError("the measured wall ends up behind the camera")
     spread = np.linalg.svd(XA - XA.mean(0), compute_uv=False)
@@ -283,7 +303,7 @@ def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline
     # the camera's distance to the wall over its image
     gw, gh = 64, 36
     dist = np.linalg.norm(XB, axis=1)
-    camp = b * (f, f) + (K[0, 2], K[1, 2])
+    camp = rb * cam_size
     ix = np.clip((camp[:, 0] / cam_size[0] * gw).astype(int), 0, gw - 1)
     iy = np.clip((camp[:, 1] / cam_size[1] * gh).astype(int), 0, gh - 1)
     wall = np.full((gh, gw), np.nan)
@@ -335,7 +355,7 @@ def solve(lens: dict, here: dict, cam_size, proj_size, hfov_deg: float, baseline
         warnings.simplefilter("ignore")
         smooth = np.nanmean(stack, axis=0)
     surface = np.where(np.isfinite(surface), smooth, np.nan)
-    return Rig(K, R, t, M, proj_size, wall, ball_diameter_m, cam_size, report, surface, crease)
+    return Rig(K, R, t, M, proj_size, wall, ball_diameter_m, cam_size, report, surface, crease, k_here)
 
 
 def _relative(KA, KB, px_a, px_b, cam_size):
@@ -355,8 +375,9 @@ def _relative(KA, KB, px_a, px_b, cam_size):
     if inl.sum() < 30:
         return None
     _, R, t, pose_inl = cv2.recoverPose(E, nA[inl], nB[inl], np.eye(3))
-    err = float(np.median(np.sqrt(_sampson(E, nA[inl], nB[inl])))) * f
-    return R, t, inl, pose_inl.ravel() > 0, nA, nB, err
+    all_err = np.sqrt(_sampson(E, nA, nB)) * f
+    err = float(np.median(all_err[inl]))
+    return R, t, inl, pose_inl.ravel() > 0, nA, nB, err, float(np.median(all_err))
 
 
 def _find_hfovs(px_a, px_b, cam_size, hfov_b: float | None = None) -> tuple[float, float]:
@@ -381,18 +402,80 @@ def _find_hfovs(px_a, px_b, cam_size, hfov_b: float | None = None) -> tuple[floa
         KB[..., 0, 2], KB[..., 1, 2], KB[..., 2, 2] = w / 2, h / 2, 1.0
         sv = np.linalg.svd(np.swapaxes(KB, -1, -2) @ F @ KA, compute_uv=False)
         return (sv[..., 0] - sv[..., 1]) / (sv[..., 0] + sv[..., 1])
-    lo, hi, step = 30.0, 110.0, 2.0
-    best = (70.0, hfov_b or 70.0)
-    for _ in range(3):                                  # coarse to fine
-        ga = np.arange(lo, hi + 1e-6, step)
-        gb = np.array([hfov_b]) if hfov_b else ga
-        A, B = np.meshgrid(ga, gb, indexing="ij")
-        c = cost(A, B)
-        i = np.unravel_index(np.argmin(c), c.shape)
-        best = (float(A[i]), float(B[i]))
-        lo, hi = min(best) - 2 * step, max(best) + 2 * step
-        step /= 8
-    return round(best[0], 1), round(best[1], 1)
+    # Two equal singular values pick out a valley of (first, second) pairs rather than a point;
+    # along it, how well the points fit the pair's essential matrix decides
+    def along(ha: float) -> float:
+        if hfov_b:
+            return hfov_b
+        gb = np.arange(30.0, 110.01, 0.25)
+        return float(gb[np.argmin(cost(np.full_like(gb, ha), gb))])
+
+    def fit(ha: float) -> tuple[float, float]:
+        hb = along(ha)
+        r = _relative(intrinsics(cam_size, ha), intrinsics(cam_size, hb), px_a, px_b, cam_size)
+        return (np.inf if r is None else r[7]), hb
+    grid = np.arange(34.0, 106.1, 4.0)
+    i = int(np.argmin([fit(h)[0] for h in grid]))
+    lo, hi = grid[i] - 4.0, grid[i] + 4.0
+    for _ in range(10):                                  # golden section
+        m1, m2 = hi - 0.618 * (hi - lo), lo + 0.618 * (hi - lo)
+        if fit(m1)[0] < fit(m2)[0]:
+            hi = m2
+        else:
+            lo = m1
+    ha = (lo + hi) / 2
+    hb = fit(ha)[1]
+
+    # the valley's floor is sharp: settle both on the points' fit itself, a coordinate at a time
+    def err(ha, hb):
+        r = _relative(intrinsics(cam_size, ha), intrinsics(cam_size, hb), px_a, px_b, cam_size)
+        return np.inf if r is None else r[7]
+
+    def settle(f, x, span):
+        lo, hi = x - span, x + span
+        for _ in range(12):
+            m1, m2 = hi - 0.618 * (hi - lo), lo + 0.618 * (hi - lo)
+            if f(m1) < f(m2):
+                hi = m2
+            else:
+                lo = m1
+        return (lo + hi) / 2
+    if hfov_b:
+        for span in (2.0, 0.6):
+            ha = settle(lambda h: err(h, hb), ha, span)
+    else:       # a long, tilted valley: a simplex walks along it
+        ha, hb = _nelder_mead(lambda x: err(x[0], x[1]), np.array([ha, hb]), 1.0, 60)
+    return round(ha, 2), round(hb, 2)
+
+
+def _nelder_mead(f, x0: np.ndarray, step: float, evals: int) -> np.ndarray:
+    """Minimize f over a few dimensions without derivatives."""
+    pts = [x0] + [x0 + step * e for e in np.eye(len(x0))]
+    vals = [f(p) for p in pts]
+    n = len(pts)
+    for _ in range(evals):
+        order = np.argsort(vals)
+        pts, vals = [pts[i] for i in order], [vals[i] for i in order]
+        c = np.mean(pts[:-1], axis=0)
+        r = c + (c - pts[-1])
+        fr = f(r)
+        if fr < vals[0]:
+            e = c + 2 * (c - pts[-1])
+            fe = f(e)
+            pts[-1], vals[-1] = (e, fe) if fe < fr else (r, fr)
+        elif fr < vals[-2]:
+            pts[-1], vals[-1] = r, fr
+        else:
+            k = c + 0.5 * (pts[-1] - c)
+            fk = f(k)
+            if fk < vals[-1]:
+                pts[-1], vals[-1] = k, fk
+            else:
+                pts = [pts[0]] + [pts[0] + 0.5 * (p - pts[0]) for p in pts[1:]]
+                vals = [vals[0]] + [f(p) for p in pts[1:]]
+        if max(np.abs(p - pts[0]).max() for p in pts[1:]) < 0.02:
+            break
+    return pts[int(np.argmin(vals))]
 
 
 def _sampson(E, a, b) -> np.ndarray:

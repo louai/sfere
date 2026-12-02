@@ -114,6 +114,9 @@ DEFAULTS: dict = {
         # Whose eyes the picture is made for (sfere/projection/pov.py): "projector", "camera", or
         # "custom" (needs the camera apart): an eye at pov_eye looking at pov_target, in the room
         # as seen from the projector (m: x right, y up, z ahead); empty = the camera, the wall's middle
+        "lens": "measured",          # the camera's lens bending lines (sfere/projection/lens.py): "measured"
+                                     # by the setup, "manual", or "off"
+        "lens_corner_pct": 0.0,      # manual: how far the picture's corner moves when straightened (+ = barrel)
         "pov": "projector",
         "pov_eye": [],
         "pov_target": [],

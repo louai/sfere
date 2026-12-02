@@ -110,6 +110,7 @@ class App:
         self.cam_tex = self.ctx_ui.texture((320, 180), 3)
         self.cam_tex_id = self.ui.register(self.cam_tex)
         self._preview = {}       # glo -> external texture in the UI context
+        self._lens_tex = self._lens_maps = None     # the camera's picture straightened (Projection tab)
         self.debug = False
         self.freeze = False
         self.paused = False             # nothing drawn for the output at all (P)
@@ -561,6 +562,29 @@ class App:
             a = self.engine.audio.analyser
             a.bpm, a.period, a.locked = bpm, 60.0 / bpm, True
             a.last_beat = a.audio_time - (now - self.taps[-1])
+
+    def lens_preview(self) -> int | None:
+        """The camera's whole picture with its lens straightened as sfere models it (lens.py), for
+        checking that the room's straight edges come out straight. A texture id, or None."""
+        from .projection import lens
+        frame = self.engine.last_full_frame
+        if frame is None:
+            return None
+        size = (640, 360)
+        fh, fw = frame.shape[:2]
+        pct = self.projection.lens_pct("here")
+        key = (round(pct, 4), fw, fh)
+        if self._lens_maps is None or self._lens_maps[0] != key:
+            self._lens_maps = (key, *lens.maps(lens.k_from_pct(pct, (fw, fh)), (fw, fh), size))
+        img = cv2.remap(cv2.resize(frame, size, interpolation=cv2.INTER_AREA), self._lens_maps[1], self._lens_maps[2],
+                        cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+        if self.engine.mirror:
+            img = img[:, ::-1]
+        if self._lens_tex is None:
+            self._lens_tex = self.ctx_ui.texture(size, 3)
+            self._lens_tex_id = self.ui.register(self._lens_tex)
+        self._lens_tex.write(np.ascontiguousarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)).tobytes())
+        return self._lens_tex_id
 
     # ------------------------------------------------------------------ frame
     def preview_id(self, tex: moderngl.Texture) -> int:

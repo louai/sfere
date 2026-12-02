@@ -70,6 +70,7 @@ class Panels:
         self.proj_press = None        # (view, x, y) where a press in a view started
         self.mask_drawing = False
         self.proj_guides = True       # show the guides on the projection while this tab is open
+        self.lens_preview = False     # the camera's picture straightened, in the Projection tab
         self.big_steps = False
         self.scroll_request = None    # scroll the tab to this (agent screenshots of a long tab)
 
@@ -521,6 +522,7 @@ class Panels:
                            "on the wall while this tab is open")
         self._proj_views()
         self._proj_surfaces()
+        self._proj_lens()
         self._proj_pov()
         self._proj_picture()
         self._proj_ball()
@@ -732,6 +734,69 @@ class Panels:
             if self.mask_drawing and press and press[0] == name and np.hypot((nx - press[1]) * w, (ny - press[2]) * h) < 6:
                 proj.draft = proj.draft + [list(to_proj(nx, ny))]
             self.proj_drag = self.proj_press = None
+
+    def _proj_lens(self):
+        """The camera's lens: measured by the setup, set by hand, or taken as straight; and the
+        camera's picture straightened to check it (sfere/projection/lens.py)."""
+        im, app = self.imgui, self.app
+        proj, cfg = app.projection, app.projection.cfg
+        im.separator_text("The camera's lens")
+        self._hint("A webcam's lens bows straight lines a little, most toward the picture's edges. Working in 3D "
+                   "(camera apart) and making the picture for the camera's eye straighten it. The setup measures "
+                   "it on the wall's flat faces.")
+        mode = cfg.get("lens", "measured")
+        for i, (key, label) in enumerate((("measured", "Measured"), ("manual", "By hand"), ("off", "Straight"))):
+            if i:
+                im.same_line()
+            if im.radio_button(f"{label}##lens", mode == key):
+                cfg["lens"] = key
+        mode = cfg.get("lens", "measured")
+        if mode == "measured":
+            for which, name in (("here", "From the camera's place" if cfg.get("camera_apart") else "Measured"),
+                                ("lens", "Near the projector's lens")):
+                if which == "lens" and not (cfg.get("camera_apart") and proj.lens):
+                    continue
+                m = proj.lens_measured(which)
+                if m is None:
+                    if proj.calibrated:
+                        im.text_disabled(f"{name}: not measured (it needs the setup from this version of sfere, and "
+                                         "a flat face reaching toward the picture's edges)")
+                elif m["bends"]:
+                    kind = "outward (barrel)" if m["corner_pct"] > 0 else "inward (pincushion)"
+                    im.text_wrapped(f"{name}: lines bow {kind}, {abs(m['corner_pct']):.1f}% at the picture's corners; "
+                                    f"straightened, the walls fit {m['rms_px_before']:.2f} → {m['rms_px_after']:.2f} "
+                                    "camera pixels")
+                else:
+                    im.text_wrapped(f"{name}: straight, as far as the setup can tell (the best fit, "
+                                    f"{m['fitted_pct']:+.1f}% at the corners, is within the measurements' noise)")
+        elif mode == "manual":
+            im.set_next_item_width(min(self.px(300), im.get_content_region_avail().x * 0.6))
+            ch, v = self._slider("% at the picture's corners##lens", float(cfg.get("lens_corner_pct", 0.0)), -20.0,
+                                 20.0, "%+.1f %%")
+            if ch:
+                cfg["lens_corner_pct"] = round(v, 2)
+            if im.is_item_hovered():
+                im.set_tooltip("How far the picture's corners move when straightened: positive for a lens that\n"
+                               "bows lines outward (most webcams). Set it so the room's edges look straight\n"
+                               "in the picture below.")
+        _, self.lens_preview = im.checkbox("Show the camera's picture straightened", self.lens_preview)
+        if self.lens_preview:
+            tex = app.lens_preview()
+            if tex is None:
+                im.text_disabled("No camera picture yet.")
+                return
+            w = min(self.px(560), im.get_content_region_avail().x)
+            h = w * 9 / 16
+            p0 = im.get_cursor_screen_pos()
+            im.image(im.ImTextureRef(tex), (w, h))
+            dl = im.get_window_draw_list()
+            line = im.get_color_u32((1, 1, 1, 0.35))
+            for i in range(1, 8):
+                dl.add_line(im.ImVec2(p0.x + w * i / 8, p0.y), im.ImVec2(p0.x + w * i / 8, p0.y + h), line)
+            for i in range(1, 5):
+                dl.add_line(im.ImVec2(p0.x, p0.y + h * i / 5), im.ImVec2(p0.x + w, p0.y + h * i / 5), line)
+            self._hint("The room's straight edges (the corner, door frames, the ceiling's edge) should run straight "
+                       "here, like the grid's lines.")
 
     def _proj_pov(self):
         """Whose eyes the picture is made for: the projector's, the camera's, or anyone's in the room

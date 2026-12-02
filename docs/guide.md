@@ -296,6 +296,16 @@ The camera can stand somewhere else, for example on a tripod a meter from a proj
 
 Both setups need a surface that isn't flat: the corner of a room, or a box or chair in front of the wall while setting up. sfere works out the camera's field of view itself (or enter it), and reports where it found the camera and the angle of the corner (about 90° means it all fits). The ball's distance from the camera comes from its apparent size, so keep the camera's resolution and zoom the same for both setups and the show.
 
+### The camera's lens
+
+A webcam's lens bows straight lines a little, most toward the edges of its picture. The wall mapping doesn't mind, but working in 3D (the camera apart from the projector) and making the picture for the camera's eye need the camera's picture straightened. **The camera's lens** in the Projection tab:
+
+- **Measured** (the default): the setup measures the lens on the wall's flat faces, where the projector's grid should land without bending. A lens that's straight as far as the setup can tell is left alone.
+- **By hand**: how far the picture's corners move when straightened (positive for a lens that bows lines outward, most webcams).
+- **Straight**: no correction.
+
+**Show the camera's picture straightened** shows the camera's whole picture as sfere straightens it, with a grid: the room's straight edges, such as the corner, door frames and the ceiling's edge, should run straight.
+
 ### Point of view
 
 On a corner or a curved surface a picture can only look undistorted from one place; from anywhere else its straight lines bend where the walls meet. **Point of view** in the Projection tab chooses that place:

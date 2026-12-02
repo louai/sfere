@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .lens import straighten
+
 GRID = (192, 108)        # camera views: points across and down the projector's frame
 
 
@@ -46,8 +48,9 @@ def _grid(uv: np.ndarray | None, ok: np.ndarray, shape) -> np.ndarray | None:
     return g
 
 
-def camera_view(mapping, labels, aspect: float) -> np.ndarray | None:
-    """The picture made for the camera's eye: each projector point where the camera saw it."""
+def camera_view(mapping, labels, aspect: float, lens_k: float = 0.0) -> np.ndarray | None:
+    """The picture made for the camera's eye: each projector point where the camera saw it, with
+    the lens straightened (lens.py) so straight lines are straight for a pinhole at the camera."""
     gw, gh = GRID
     x, y = np.meshgrid((np.arange(gw) + 0.5) / gw, (np.arange(gh) + 0.5) / gh)
     p = np.c_[x.ravel(), y.ravel()]
@@ -57,7 +60,7 @@ def camera_view(mapping, labels, aspect: float) -> np.ndarray | None:
         lh, lw = labels.shape
         seen = labels[np.clip((p[:, 1] * lh).astype(int), 0, lh - 1), np.clip((p[:, 0] * lw).astype(int), 0, lw - 1)]
         ok &= seen >= 0
-    xy = np.nan_to_num(cam) * mapping.cam_size            # square pixels
+    xy = straighten(np.nan_to_num(cam) * mapping.cam_size, lens_k, mapping.cam_size)     # square pixels
     return _grid(_fit(xy, ok, aspect), ok, (gh, gw))
 
 

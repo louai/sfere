@@ -466,6 +466,7 @@ class Commands:
                        camera_distance_ft: float | None = None, camera_distance_in: float | None = None,
                        ball_diameter_in: float | None = None, units: str | None = None,
                        pov: str | None = None, pov_eye: list | None = None, pov_target: list | None = None,
+                       lens: str | None = None, lens_corner_pct: float | None = None,
                        confirm: bool = False):
         """Front projection: run the automatic setup and change how the picture meets the wall."""
         app, proj = self.app, self.app.projection
@@ -490,6 +491,12 @@ class Commands:
             raise CommandError("action is one of status, setup, setup_lens, measure_ball, cancel, forget, forget_lens")
         if camera_apart is not None:
             cfg["camera_apart"] = bool(camera_apart)
+        if lens is not None:
+            if lens not in ("measured", "manual", "off"):
+                raise CommandError("lens is 'measured', 'manual' or 'off'")
+            cfg["lens"] = lens
+        if lens_corner_pct is not None:
+            cfg["lens_corner_pct"] = min(max(float(lens_corner_pct), -30.0), 30.0)
         if pov is not None:
             if pov not in ("projector", "camera", "custom"):
                 raise CommandError("pov is 'projector', 'camera' or 'custom'")

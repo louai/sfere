@@ -167,7 +167,9 @@ TOOLS = [
      "ball_diameter_in; units ('metric' or 'imperial') sets how the app shows them. pov: whose eyes the picture is "
      "made for on a corner or curve: 'projector', 'camera', or 'custom' (needs the camera apart and both setups) "
      "with pov_eye and pov_target as [right, up, ahead] in meters in the room as seen from the projector ([] = the "
-     "camera's place / the wall's middle); the corners then work as seen from that eye.",
+     "camera's place / the wall's middle); the corners then work as seen from that eye. lens: the camera's lens "
+     "distortion, 'measured' by the setup on the wall's flat faces, 'manual' (lens_corner_pct: how far the "
+     "picture's corners move when straightened, + for barrel) or 'off'; status 'lens' says what was measured.",
      _obj({"action": {"type": "string", "enum": ["status", "setup", "setup_lens", "measure_ball", "cancel", "forget",
                                                  "forget_lens"], "default": "status"},
            "camera_apart": {"type": "boolean"}, "camera_distance_m": {"type": "number"},
@@ -175,6 +177,7 @@ TOOLS = [
            "camera_distance_ft": {"type": "number"}, "camera_distance_in": {"type": "number"},
            "ball_diameter_in": {"type": "number"}, "units": {"type": "string", "enum": ["metric", "imperial"]},
            "pov": {"type": "string", "enum": ["projector", "camera", "custom"]},
+           "lens": {"type": "string", "enum": ["measured", "manual", "off"]}, "lens_corner_pct": {"type": "number"},
            "pov_eye": {"type": "array", "items": {"type": "number"}},
            "pov_target": {"type": "array", "items": {"type": "number"}},
            "enabled": {"type": "boolean"}, "ball_mask": {"type": "boolean"}, "mask_size": {"type": "number"},

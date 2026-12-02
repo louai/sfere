@@ -27,8 +27,8 @@ from ..fx.base import ScreenBall
 from .calibrate import Calibrator
 from .colors import ColorModel, avoid, default_bands
 from .mapping import Mapping, _unpack, apply_h, convex_quad, corner_pin
-from . import pov
-from .rig import Rig, RigError, solve as solve_rig
+from . import lens as lens_mod, pov
+from .rig import Rig, RigError, _pairs as rig_pairs, solve as solve_rig
 from .patterns import test_card
 
 DEFAULT_LATENCY = 0.15       # before the setup has measured it
@@ -91,6 +91,7 @@ class Projection:
         self.rig_error = ""
         self._depth = None              # the ball's distance from the camera (m), smoothed; camera apart
         self._depth_t = 0.0
+        self._lens_cache: dict = {}
         self._view_key = None
         self._view = None
         self.view_error = ""
@@ -287,6 +288,38 @@ class Projection:
         if self.calibrator is not None:
             self.calibrator.shown(t)
 
+    # ------------------------------------------------------------------ the camera's lens (lens.py)
+    def lens_measured(self, which: str = "here") -> dict | None:
+        """How the setup measured the camera's lens: which "here" (the usual setup) or "lens" (the one
+        near the projector's lens). None without stripes measured on a flat face."""
+        d = self.calib if which == "here" else self.lens
+        labels = (self.surface or {}).get("labels")
+        if not d or not d.get("stripe_pairs") or labels is None:
+            return None
+        if self.lens and which == "lens" and \
+                list(self.lens.get("pattern_size", [])) != list((self.calib or {}).get("pattern_size", [])):
+            return None
+        key = (which, id(d), id(labels))
+        if key not in self._lens_cache:
+            cells, cam, proj = rig_pairs(d["stripe_pairs"])
+            self._lens_cache = {k: v for k, v in self._lens_cache.items() if k[0] != which}
+            self._lens_cache[key] = lens_mod.measure(cam, proj, cells, labels.astype(int), tuple(d["cam_size"]))
+        return self._lens_cache[key]
+
+    def lens_pct(self, which: str = "here") -> float:
+        mode = self.cfg.get("lens", "measured")
+        if mode == "off":
+            return 0.0
+        if mode == "manual":
+            return float(self.cfg.get("lens_corner_pct", 0.0))
+        m = self.lens_measured(which)
+        return float(m["corner_pct"]) if m else 0.0
+
+    def lens_k(self, which: str = "here") -> float:
+        d = self.calib if which == "here" else self.lens
+        size = tuple((d or {}).get("cam_size") or (1280, 720))
+        return lens_mod.k_from_pct(self.lens_pct(which), size)
+
     # ------------------------------------------------------------------ camera apart: the rig in 3D
     @property
     def rig(self) -> Rig | None:
@@ -299,7 +332,8 @@ class Projection:
         here = (self.calib or {}).get("stripe_pairs")
         hfov = float(cfg.get("camera_hfov_deg", 0.0))
         scale = (float(cfg.get("camera_distance_m", 0.9)), float(cfg.get("ball_diameter_mm", 80.0)) / 1000)
-        key = (id(self.calib), id(self.lens), hfov)
+        k_lens, k_here = self.lens_k("lens"), self.lens_k("here")
+        key = (id(self.calib), id(self.lens), hfov, k_lens, k_here)
         if key == self._rig_key:
             if self._unit_rig is not None and scale != self._rig_scale:
                 self._rig, self._rig_scale = self._unit_rig.scaled(*scale), scale
@@ -317,7 +351,7 @@ class Projection:
         else:
             try:
                 self._unit_rig = solve_rig(self.lens["stripe_pairs"], here, tuple(self.calib["cam_size"]),
-                                           tuple(self.calib["proj_size"]), hfov, 1.0, scale[1])
+                                           tuple(self.calib["proj_size"]), hfov, 1.0, scale[1], k_lens, k_here)
                 self._rig, self._rig_scale = self._unit_rig.scaled(*scale), scale
             except (RigError, ValueError, KeyError, cv2.error) as e:
                 self.rig_error = str(e)
@@ -382,11 +416,12 @@ class Projection:
         d = float(rig.wall_distance([[ball.x_now, ball.y_now]])[0])
         if not np.isfinite(d):
             return "The wall wasn't measured where the ball is: hold it inside the projection"
-        diameter = 2 * ball.r * rig.cam_size[0] * (d - rig.ball_r) / rig.K[0, 0]
+        r_px = float(rig.seen_radius_px([[ball.x_now, ball.y_now]], ball.r)[0])
+        diameter = 2 * r_px * (d - rig.ball_r) / rig.K[0, 0]
         if not 0.01 < diameter < 0.5:
             return f"That makes the ball {diameter * 1000:.0f} mm across, which can't be right: try again"
         # (d - radius): the ball's center is a radius out from the wall; refine with the new radius
-        diameter = 2 * ball.r * rig.cam_size[0] * (d - diameter / 2) / rig.K[0, 0]
+        diameter = 2 * r_px * (d - diameter / 2) / rig.K[0, 0]
         self.cfg["ball_diameter_mm"] = round(diameter * 1000, 1)
         u = self.cfg.get("units", "metric")
         return f"The ball measures {length(diameter, u, small=True)} across, {length(d, u)} from the camera"
@@ -413,7 +448,7 @@ class Projection:
         m = self.mapping
         aspect = m.proj_size[0] / m.proj_size[1]
         if mode == "camera":
-            key = ("camera", id(m), id((self.surface or {}).get("labels")))
+            key = ("camera", id(m), id((self.surface or {}).get("labels")), self.lens_k())
         else:
             et = self.eye_and_target()
             key = ("custom", None if et is None else (tuple(et[0].round(4)), tuple(et[1].round(4))), id(self._rig))
@@ -421,7 +456,7 @@ class Projection:
             return self._view
         self._view_key, self._view, self.view_error = key, None, ""
         if mode == "camera":
-            self._view = pov.camera_view(m, (self.surface or {}).get("labels"), aspect)
+            self._view = pov.camera_view(m, (self.surface or {}).get("labels"), aspect, self.lens_k())
         elif key[1] is None:
             self.view_error = ("an eye anywhere in the room needs the camera apart from the projector and both "
                                "setups" + (f" ({self.rig_error})" if self.rig_error else ""))
@@ -702,6 +737,10 @@ class Projection:
             out["ball_mask"] = {"from": [round(float(x), 4) for x in a], "to": [round(float(x), 4) for x in b],
                                 "radius": round(float(r), 4)}
         out["dim"] = round(self.dim, 2)
+        out["lens"] = {"model": self.cfg.get("lens", "measured"), "corner_pct_used": round(self.lens_pct(), 2),
+                       "measured": self.lens_measured()}
+        if self.cfg.get("camera_apart") and self.lens:
+            out["lens"]["measured_near_projector"] = self.lens_measured("lens")
         mode = self.cfg.get("pov", "projector")
         out["point_of_view"] = {"pov": mode, "problem": (self.view is None and mode != "projector" and self.view_error)
                                 or None}
