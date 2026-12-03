@@ -834,11 +834,12 @@ class Panels:
                 im.text_disabled("Run the automatic setup first.")
         if mode != "custom":
             return
-        et = proj.eye_and_target()
+        et = proj.eye_and_target(follow=False)      # as set; the maps also show them following the ball
         if et is None:
             return
         rig = proj.rig
         eye, target = et
+        moved = proj.eye_and_target() if proj.followed_ball() is not None else None
         units = cfg.get("units", "metric")
         if im.button("Eye at the camera"):
             cfg["pov_eye"] = []
@@ -850,6 +851,24 @@ class Panels:
             cfg["pov_target"] = []
         k = 1.0 if units != "imperial" else 1 / 0.3048
         unit = "m" if units != "imperial" else "ft"
+        # follow the ball in two axes: the eye turns to it (pan and tilt), or moves with it
+        follow = cfg.get("pov_follow", "off")
+        im.text("The eye follows the ball:")
+        for key, label in (("off", "No"), ("look", "It looks at the ball (pan and tilt)"),
+                           ("move", "It moves with the ball (left-right and up-down)")):
+            if im.radio_button(f"{label}##povfollow", follow == key):
+                cfg["pov_follow"] = key
+        follow = cfg.get("pov_follow", "off")
+        if follow != "off":
+            im.set_next_item_width(min(self.px(200), im.get_content_region_avail().x * 0.4))
+            ch, v = self._slider("Smoothing##povfollow", float(cfg.get("pov_follow_smoothing_s", 0.3)), 0.0, 2.0,
+                                 "%.2f s")
+            if ch:
+                cfg["pov_follow_smoothing_s"] = round(float(v), 2)
+            self._hint("The eye turns to the ball as it moves, or moves with it at the distance set below; while "
+                       "the ball isn't found, it stays where it was. "
+                       + ("The point it looks at below is used until the ball is found."
+                          if follow == "look" else "Its right and up below are used until the ball is found."))
         im.set_next_item_width(min(self.px(360), im.get_content_region_avail().x * 0.6))
         ch, v = im.input_float3(f"Eye: right, up, ahead ({unit})", [float(x * k) for x in eye], "%.2f")
         if ch:
@@ -870,20 +889,22 @@ class Panels:
         w = min(self.px(420), (avail - gap) / 2 if avail > self.px(560) else avail)
         im.begin_group()
         im.text_disabled("From above (the wall at the top)")
-        self._room_view("plan", w, wall, cam, eye, target, lo, hi, (0, 2), units)
+        self._room_view("plan", w, wall, cam, eye, target, lo, hi, (0, 2), units, moved)
         im.end_group()
         if avail > self.px(560):
             im.same_line()
         im.begin_group()
         im.text_disabled("From the side (the wall at the right)")
-        self._room_view("side", w, wall, cam, eye, target, lo, hi, (2, 1), units)
+        self._room_view("side", w, wall, cam, eye, target, lo, hi, (2, 1), units, moved)
         im.end_group()
         self._hint("Drag the yellow eye, and the orange point it looks at. The picture fills what that eye sees of "
-                   "the projection.")
+                   "the projection." + (" In pink: the eye and its sight line as the ball moves them."
+                                        if moved is not None else ""))
 
-    def _room_view(self, name, w, wall, cam, eye, target, lo, hi, axes, units):
+    def _room_view(self, name, w, wall, cam, eye, target, lo, hi, axes, units, moved=None):
         """One view of the room: axes (horizontal, vertical) as room axes (0 x right, 1 up, 2 ahead).
-        From above: x across, ahead up the screen. From the side: ahead across, up up the screen."""
+        From above: x across, ahead up the screen. From the side: ahead across, up up the screen.
+        moved: (eye, target) as the ball moves them, when the point of view follows it."""
         im, cfg = self.imgui, self.app.projection.cfg
         a, b = axes
         span = np.array([hi[a] - lo[a], hi[b] - lo[b]])
@@ -940,6 +961,16 @@ class Panels:
         dl.add_text(im.ImVec2(eq.x + 8, eq.y - 6), yellow, "eye")
         dl.add_line(im.ImVec2(tq.x - 6, tq.y), im.ImVec2(tq.x + 6, tq.y), orange, 2.0)
         dl.add_line(im.ImVec2(tq.x, tq.y - 6), im.ImVec2(tq.x, tq.y + 6), orange, 2.0)
+        if moved is not None:       # the eye and its sight line as the ball moves them, and the ball
+            pink = im.get_color_u32((1, 0.4, 0.75, 1))
+            meq, mtq = scr(moved[0])[0], scr(moved[1])[0]
+            dl.add_line(meq, mtq, im.get_color_u32((1, 0.4, 0.75, 0.5)), 1.5)
+            dl.add_circle(meq, self.px(6), pink, 0, 2.0)
+            ball = self.app.projection.followed_ball()
+            if ball is not None:
+                bq = scr(ball)[0]
+                dl.add_circle_filled(bq, self.px(4), pink)
+                dl.add_text(im.ImVec2(bq.x + 6, bq.y), pink, "ball")
         mp = im.get_mouse_pos()
         if activated:
             de, dt = np.hypot(eq.x - mp.x, eq.y - mp.y), np.hypot(tq.x - mp.x, tq.y - mp.y)

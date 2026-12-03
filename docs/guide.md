@@ -314,6 +314,13 @@ On a corner or a curved surface a picture can only look undistorted from one pla
 - **Camera**: made for the camera's eye, using the setup's measurements alone;
 - **A spot in the room**: made for any eye, such as where the audience sits. This needs the wall in 3D, so the camera must have been set up apart from the projector (above). Two small maps show the room from above and from the side: the measured wall in blue, the projector, the camera in green, the eye in yellow and the point it looks at in orange. Drag the eye and the point, or type their positions (right, up and ahead of the projector). **Eye at the camera** and **Look at the wall's middle** put them back.
 
+**The eye follows the ball** (a spot in the room only) tracks the ball in two axes, from where the camera places it in the room:
+
+- **It looks at the ball (pan and tilt)**: the eye stays where you put it and turns left-right and up-down to keep the ball in the middle of its view;
+- **It moves with the ball (left-right and up-down)**: the eye moves sideways and up and down with the ball, staying at the distance ahead you set, so the picture looks undistorted from wherever the ball is across the room.
+
+**Smoothing** sets how quickly it catches up with the ball (longer is calmer). While the ball isn't found the eye stays where it was, and until the ball is first found the eye and point you set are used. The maps show the eye and its sight line as the ball moves them in pink. **No** (the default) keeps the eye still.
+
 The picture fills what the chosen eye sees of the projection, and the numbered corners then work as seen from there: a rectangle you pin looks like a rectangle from that eye.
 
 ### The picture on the wall

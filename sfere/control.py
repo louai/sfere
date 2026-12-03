@@ -466,7 +466,7 @@ class Commands:
                        camera_distance_ft: float | None = None, camera_distance_in: float | None = None,
                        ball_diameter_in: float | None = None, units: str | None = None,
                        pov: str | None = None, pov_eye: list | None = None, pov_target: list | None = None,
-                       lens: str | None = None, lens_corner_pct: float | None = None,
+                       pov_follow: str | None = None, lens: str | None = None, lens_corner_pct: float | None = None,
                        confirm: bool = False):
         """Front projection: run the automatic setup and change how the picture meets the wall."""
         app, proj = self.app, self.app.projection
@@ -501,6 +501,10 @@ class Commands:
             if pov not in ("projector", "camera", "custom"):
                 raise CommandError("pov is 'projector', 'camera' or 'custom'")
             cfg["pov"] = pov
+        if pov_follow is not None:
+            if pov_follow not in ("off", "look", "move"):
+                raise CommandError("pov_follow is 'off', 'look' or 'move'")
+            cfg["pov_follow"] = pov_follow
         for key, v in (("pov_eye", pov_eye), ("pov_target", pov_target)):
             if v is not None:
                 if len(v) not in (0, 3):
