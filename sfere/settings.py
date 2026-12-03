@@ -113,13 +113,18 @@ DEFAULTS: dict = {
         "depth_smoothing_s": 0.15,   # the ball's distance changes this smoothly
         # Whose eyes the picture is made for (sfere/projection/pov.py): "projector", "camera", or
         # "custom" (needs the camera apart): an eye at pov_eye looking at pov_target, in the room
-        # as seen from the projector (m: x right, y up, z ahead); empty = the camera, the wall's middle
+        # as seen from the projector (m: x right, y up, z ahead); empty = the camera, the wall's middle.
+        # pov_follow (custom only) tracks the ball in two axes: "look" = the eye turns to the ball (pan
+        # and tilt), "move" = the eye moves with the ball (left-right and up-down, keeping its distance
+        # ahead); "off" = still. Smoothed over pov_follow_smoothing_s.
         "lens": "measured",          # the camera's lens bending lines (sfere/projection/lens.py): "measured"
                                      # by the setup, "manual", or "off"
         "lens_corner_pct": 0.0,      # manual: how far the picture's corner moves when straightened (+ = barrel)
         "pov": "projector",
         "pov_eye": [],
         "pov_target": [],
+        "pov_follow": "off",
+        "pov_follow_smoothing_s": 0.3,
     },
     "ui": {
         # auto = on when a touch screen is connected: larger controls, finger scrolling, and
