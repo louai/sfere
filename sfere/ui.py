@@ -47,7 +47,7 @@ class Panels:
         self.calib_msg = ""
         self.file_path = ""
         self.layer_search = ""
-        self.ranges = app.engine.controls.ranges() if app.engine.controls else {}
+        self._ranges, self._ranges_at = {}, 0.0
         self.touch = app.touch
         style = self.imgui.get_style()
         self._base = {k: getattr(style, k) for k in SIZES}
@@ -95,6 +95,16 @@ class Panels:
         style.font_scale_main = TOUCH_FONT if self.touch else 1.0
         im.get_io().mouse_drag_threshold = self._base_drag * k
         self.dpi, self.scale = dpi, k
+
+    @property
+    def ranges(self) -> dict:
+        """The webcam's controls and their ranges, read once it's there (it may be plugged in after
+        sfere starts); tried again every few seconds until then."""
+        ctl = self.app.engine.controls
+        if not self._ranges and ctl and ctl.available and time.monotonic() - self._ranges_at > 3.0:
+            self._ranges_at = time.monotonic()
+            self._ranges = ctl.ranges()
+        return self._ranges
 
     def px(self, v: float) -> float:
         """A fixed widget size, scaled like the rest of the UI."""

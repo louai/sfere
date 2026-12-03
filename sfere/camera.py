@@ -28,8 +28,14 @@ CONTROL_ORDER = [
 class V4L2Controls:
     def __init__(self, device: str):
         self.device = device
-        self.available = bool(shutil.which("v4l2-ctl")) and Path(device).exists()
+        self._tool = bool(shutil.which("v4l2-ctl"))
         self._saved: dict[str, int] = {}
+
+    @property
+    def available(self) -> bool:
+        """Asked each time: a webcam plugged in after sfere started (or back after unplugging) has
+        its controls too."""
+        return self._tool and Path(self.device).exists()
 
     def _run(self, *args: str) -> str:
         r = subprocess.run(["v4l2-ctl", "-d", self.device, *args], capture_output=True, text=True, timeout=5)
