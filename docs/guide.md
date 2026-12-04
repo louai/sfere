@@ -361,7 +361,11 @@ Every light the projector puts on the wall also lands on you, and the camera has
 - leave the ball's color out of the palette (for a green ball, no greens); the color guard catches the rest;
 - start trails a moment behind the ball: the **gap** setting of the trail and band trails effects keeps their brightest part off it.
 
-The last ten built-in scenes follow these rules. Full-screen shaders light the whole wall and the performer; if you use one, keep its **gain** low.
+The ten scenes from Halo to Breadcrumbs follow these rules. Full-screen shaders light the whole wall and the performer; if you use one, keep its **gain** low.
+
+#### Illusions on the wall
+
+Ten more scenes make the wall itself seem to change: **Breach** (a hole torn in it onto a starry depth), **Event Horizon** (a black hole with its accretion disc bent round it), **Maelstrom** (a violent vortex), **Pierced** (a ring of energy turning through the wall, scorching it where it passes through), **Wormhole** (a tunnel whose far end swings toward the ball), **Liquid Wall** (the wall turned to water), **Gateway** (a portal whose chevrons light with the beats), **Abyss** (a quiet well of steps going down), **Rift** (a glowing crack that follows the ball) and **Gravity Well** (the wall's grid sinking into a funnel). Most paint a faint, lit wall around the illusion, so its dark reads as depth; the deeper layers slide against the ball's movement. Each shader's **follow** setting chooses between staying put on the wall (0) and following the ball (1); **size** and **wall** (how brightly the wall around it is lit) are there too. On a corner, set a point of view where people watch from (Projection tab): the depth holds best from there.
 
 A DLP projector shows its colors one after another, on a spinning color wheel. With an exposure shorter than a turn of the wheel, the camera sees projected light as rainbow stripes, and some stripes of almost any color look like a green or cyan ball. With **Steady the projector's colors for the camera** on (the default), the setup notices the stripes and lengthens the camera's exposure to a whole number of turns of the wheel, lowering the gain to keep the brightness, then reads the ball's color again if it is in view. On this projector that took the exposure from 2.4 to 4.2 ms, narrowed the crossed-out hues from most of the circle to the greens, and kept the ball tracked in every scene. The setup's summary says when it changed the exposure.
 

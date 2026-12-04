@@ -256,6 +256,112 @@ PRESETS: list[dict] = [
             {"effect": "orb", "values": {"size": 1.6, "brightness": 0.5, "pulse": 0.2}},
         ],
     },
+    # Illusions on the wall: holes, vortices, a ring through the wall. Each paints a faint, lit wall
+    # around the illusion so the dark of a hole reads as depth; where the ball moves, deeper layers
+    # slide against it. A point of view (Projection tab) set where people watch from makes the
+    # depth hold on a corner. Effects in effects/shadertoy (breach.glsl and the others).
+    {
+        # a hole torn in the wall onto a starry depth, cracks glowing on the bass
+        "name": "Breach",
+        "palette": ["#ff9a4d", "#ffd2a1", "#8fb4ff", "#fff1e0"],
+        "post": {"decay": 0.6, "bloom": 0.7, "bloom_threshold": 0.6, "vignette": 0.3},
+        "layers": [
+            {"effect": "shadertoy:breach"},
+            {"effect": "orb", "values": {"size": 1.6, "brightness": 0.5, "pulse": 0.3}},
+        ],
+    },
+    {
+        # a black hole: shadow, photon ring and a turning accretion disc bent round it
+        "name": "Event Horizon",
+        "palette": ["#ffb35c", "#ff6a3d", "#a34dff", "#fff4dc"],
+        "post": {"decay": 0.55, "bloom": 1.0, "bloom_threshold": 0.5, "vignette": 0.4},
+        "layers": [
+            {"effect": "shadertoy:event_horizon"},
+            {"effect": "orbiters", "values": {"count": 2, "radius": 7.0, "bass_radius": 1.0, "beats_per_turn": 4.0,
+                                              "size": 0.005}},
+        ],
+    },
+    {
+        # a violent vortex whose eye leans toward the ball, jerked round on every beat
+        "name": "Maelstrom",
+        "palette": ["#ff2e63", "#ff9f1c", "#7b2ff7", "#2d3cff"],
+        "post": {"decay": 0.7, "bloom": 1.1, "bloom_threshold": 0.5, "vignette": 0.45, "rotate": 0.4},
+        "layers": [
+            {"effect": "shadertoy:maelstrom"},
+            {"effect": "embers", "values": {"rate": 300, "idle_rate": 40, "life": 1.2, "rise": -0.05, "size": 0.004,
+                                            "warmth": 0.4}},
+        ],
+    },
+    {
+        # a ring of energy turning through the wall, scorching it where it passes through
+        "name": "Pierced",
+        "palette": ["#5cc8ff", "#3d5bff", "#c08bff", "#ffb066"],
+        "post": {"decay": 0.6, "bloom": 1.2, "bloom_threshold": 0.45, "vignette": 0.35},
+        "layers": [
+            {"effect": "shadertoy:pierced"},
+            {"effect": "orb", "values": {"size": 1.4, "brightness": 0.4, "pulse": 0.3}},
+        ],
+    },
+    {
+        # a tunnel into the wall whose far end swings toward the ball
+        "name": "Wormhole",
+        "palette": ["#b16bff", "#ff5cad", "#5c8dff", "#ffd36b"],
+        "post": {"decay": 0.55, "bloom": 0.9, "bloom_threshold": 0.5, "vignette": 0.4},
+        "layers": [
+            {"effect": "shadertoy:wormhole"},
+            {"effect": "orb", "values": {"size": 1.5, "brightness": 0.5}},
+        ],
+    },
+    {
+        # the wall turned to water: ripples from the ball, a ring on every beat
+        "name": "Liquid Wall",
+        "palette": ["#4da6ff", "#bfe3ff", "#6f7dff", "#2a3a8f"],
+        "post": {"decay": 0.5, "bloom": 0.6, "bloom_threshold": 0.6, "vignette": 0.3},
+        "layers": [
+            {"effect": "shadertoy:liquid_wall"},
+            {"effect": "orb", "values": {"size": 1.4, "brightness": 0.4, "pulse": 0.2}},
+        ],
+    },
+    {
+        # a portal: chevrons light one by one with the beats round a rippling surface
+        "name": "Gateway",
+        "palette": ["#ff8a3d", "#6b8cff", "#a8c8ff", "#c9c2d6"],
+        "post": {"decay": 0.55, "bloom": 0.8, "bloom_threshold": 0.55, "vignette": 0.35},
+        "layers": [
+            {"effect": "shadertoy:gateway"},
+            {"effect": "orb", "values": {"size": 1.4, "brightness": 0.4}},
+        ],
+    },
+    {
+        # a deep, quiet well of steps going down into the dark
+        "name": "Abyss",
+        "palette": ["#d9c7ff", "#7a8cff", "#a9b8d9", "#fff2e6"],
+        "post": {"decay": 0.6, "bloom": 0.5, "bloom_threshold": 0.65, "vignette": 0.35},
+        "layers": [
+            {"effect": "shadertoy:abyss"},
+            {"effect": "orb", "values": {"size": 1.4, "brightness": 0.35, "pulse": 0.2}},
+        ],
+    },
+    {
+        # the wall split by a glowing crack that follows the ball and gapes with the bass
+        "name": "Rift",
+        "palette": ["#ff5a3c", "#ffb14d", "#ff8fb1", "#fff0c9"],
+        "post": {"decay": 0.65, "bloom": 1.1, "bloom_threshold": 0.45, "vignette": 0.4},
+        "layers": [
+            {"effect": "shadertoy:rift"},
+            {"effect": "orb", "values": {"size": 1.5, "brightness": 0.5, "pulse": 0.3}},
+        ],
+    },
+    {
+        # the wall's grid dragged down into a twisting funnel at the ball
+        "name": "Gravity Well",
+        "palette": ["#ff6bd5", "#9d7bff", "#5ec8ff", "#ffffff"],
+        "post": {"decay": 0.6, "bloom": 0.8, "bloom_threshold": 0.55, "vignette": 0.4},
+        "layers": [
+            {"effect": "shadertoy:gravity_well"},
+            {"effect": "orb", "values": {"size": 1.5, "brightness": 0.5}},
+        ],
+    },
 ]
 
 
