@@ -44,6 +44,8 @@ Below that, eight tabs hold the settings: Camera, Projection, Audio, Music, Scen
 
 ## 1. Camera: calibrate the ball
 
+**Webcam** at the top of the Camera tab picks the camera, among those connected; **Picture** picks its size and frame rate (a higher frame rate follows the ball more closely; a global-shutter camera at 90 fps is ideal). If the webcam in the settings isn't connected, sfere uses another that is and says so. Keep the exposure shorter than a frame (11 ms at 90 fps), or the camera sends fewer frames. After changing camera or picture, run the projection setup again.
+
 The Camera tab shows the webcam image with the detected ball pixels painted green.
 
 1. Hold the lit ball where the camera can see it.

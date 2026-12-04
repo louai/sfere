@@ -518,7 +518,9 @@ class App:
         fw, fh = self.glfw.get_framebuffer_size(self.out_win)
         cam, eng = self.settings["camera"], self.engine
         ctl = eng.controls if eng.controls and eng.controls.available else None
-        info = {k: cam.get(k) for k in ("exposure", "gain", "width", "height")}
+        from .camera import camera_name
+        info = {k: cam.get(k) for k in ("exposure", "gain", "width", "height", "fps")}
+        info["name"] = camera_name(eng.capture.source)
         if ctl:
             info.update(ctl.get(["exposure_time_absolute", "gain", "white_balance_temperature", "zoom_absolute"]))
 

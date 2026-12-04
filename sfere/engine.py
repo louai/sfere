@@ -9,7 +9,8 @@ import numpy as np
 
 from .audio.sources import AudioEngine, DEFAULT_MONITOR
 from .ballfilter import BallFilter, BallState
-from .camera import CaptureThread, V4L2Controls, camera_controls_from_settings, zoom_window
+from .camera import (CaptureThread, V4L2Controls, camera_controls_from_settings, pick_device, same_device,
+                     zoom_window)
 from .tracker import Tracker, TrackerConfig
 
 
@@ -29,6 +30,7 @@ class Engine:
         self.frame_hook = None         # also gets every frame (projection setup), on the camera thread
         self._lock = threading.Lock()
         self.controls = None
+        self.camera_note = ""          # the webcam opened isn't the one in the settings, and why
         self._reapply_at = None            # frame count at which to set the camera controls again
         self.video = video                 # the file playing instead of the webcam, or None
         self.audio_file = audio_file
@@ -45,18 +47,62 @@ class Engine:
 
     def _start_capture(self, video: str | None):
         cam = self.settings["camera"]
-        if video is None and self.controls is None:
-            self.controls = V4L2Controls(cam["device"])
-            self.controls.set(camera_controls_from_settings(cam))
+        device = cam["device"]
+        if video is None:
+            device, self.camera_note = pick_device(cam["device"])
+            self._use_controls(device)
         # The C920 picks its own exposure when the stream starts, whatever was set before it:
         # set the controls again once frames arrive.
         self._reapply_at = None
-        self.capture = CaptureThread(video or cam["device"], self._on_frame, cam["width"], cam["height"], cam["fps"])
+        self.capture = CaptureThread(video or device, self._on_frame, cam["width"], cam["height"], cam["fps"])
         self.capture.on_loop = self._on_loop
         if video is None:
-            # also when a webcam unplugged mid-show comes back: it returns with its own defaults
-            self.capture.on_open = lambda: setattr(self, "_reapply_at", self.capture.frame_count + 3)
+            # also when a webcam unplugged mid-show comes back: it returns with its own defaults;
+            # if it doesn't come back but another webcam is plugged in, that one is used
+            self.capture.on_open = self._on_open
+            self.capture.find = lambda: pick_device(cam["device"])[0]
         self.capture.start()
+
+    def _use_controls(self, device: str) -> None:
+        """The webcam controls (exposure, gain...) for this device, the settings applied to it."""
+        if self.controls is not None and same_device(self.controls.device, device):
+            return
+        if self.controls is not None:
+            self.controls.restore()
+        self.controls = V4L2Controls(device)
+        self.controls.set(camera_controls_from_settings(self.settings["camera"]))
+
+    def _on_open(self):
+        """Camera thread: the device opened (at start, plugged back in, or another found)."""
+        cam = self.settings["camera"]
+        if not same_device(self.capture.source, cam["device"]):
+            self.camera_note = f"{cam['device']} isn't connected: using {self.capture.source}"
+        elif self.camera_note:
+            self.camera_note = ""
+        if self.controls is None or not same_device(self.controls.device, self.capture.source):
+            if self.controls is not None:
+                self.controls.restore()
+            self.controls = V4L2Controls(self.capture.source)
+        self._reapply_at = self.capture.frame_count + 3
+
+    def set_camera(self, device: str, mode: tuple | None = None) -> None:
+        """Switch to another webcam (and/or another of its modes: width, height, fps), saved in the
+        settings. The camera's own zoom, pan, tilt and focus belong to the old one and are dropped."""
+        cam = self.settings["camera"]
+        if not same_device(device, self.capture.source if self.video is None else cam["device"]):
+            for key in ("hw_zoom", "hw_pan", "hw_tilt", "focus"):
+                cam[key] = None
+        cam["device"] = device
+        if mode:
+            cam["width"], cam["height"], cam["fps"] = int(mode[0]), int(mode[1]), int(round(mode[2]))
+        if self.video is not None:
+            self.set_source(None)
+            return
+        self.capture.stop()
+        with self._lock:
+            self.filter = BallFilter()
+        self.preview = self.preview_mask = self.last_full_frame = None
+        self._start_capture(None)
 
     def _enable_live_audio(self):
         gains = self.settings["audio"].get("gains", {})

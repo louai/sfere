@@ -6,6 +6,8 @@ sfere leaves the webcam as it found it.
 from __future__ import annotations
 
 import atexit
+import os
+import re
 import shutil
 import subprocess
 import threading
@@ -25,11 +27,87 @@ CONTROL_ORDER = [
 ]
 
 
+def _video_index(p: Path) -> int:
+    return int(p.name[5:]) if p.name[5:].isdigit() else 1 << 30
+
+
+def list_cameras() -> list[dict]:
+    """The webcams connected: one entry per camera (its capture node; not sfere's own virtual camera
+    or a camera's metadata node). path: a name that survives replugging (/dev/v4l/by-id/...) when
+    there is one; device: /dev/videoN now; name: what the camera calls itself."""
+    by_id: dict[str, str] = {}
+    d = Path("/dev/v4l/by-id")
+    if d.is_dir():
+        for link in sorted(d.iterdir()):
+            by_id.setdefault(os.path.realpath(link), str(link))
+    out = []
+    for node in sorted(Path("/sys/class/video4linux").glob("video*"), key=_video_index):
+        try:
+            if (node / "index").read_text().strip() != "0":
+                continue
+            if "/virtual/" in os.path.realpath(node / "device"):       # v4l2loopback: sfere's own output
+                continue
+            name = (node / "name").read_text().strip()
+        except OSError:
+            continue
+        dev = f"/dev/{node.name}"
+        out.append({"path": by_id.get(dev, dev), "device": dev, "name": name.split(": ")[0]})
+    return out
+
+
+def same_device(a: str, b: str) -> bool:
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
+def camera_name(device: str) -> str:
+    for c in list_cameras():
+        if same_device(c["path"], device):
+            return c["name"]
+    return device
+
+
+def pick_device(wanted: str) -> tuple[str, str]:
+    """The webcam to open: the one in the settings if it's connected, else the first one that is
+    (another webcam plugged in instead). Returns (device, a note saying so, or "")."""
+    if wanted.isdigit() or Path(wanted).exists():
+        return wanted, ""
+    cams = list_cameras()
+    if cams:
+        return cams[0]["path"], f"{wanted} isn't connected: using {cams[0]['name']}"
+    return wanted, ""
+
+
+def camera_modes(device: str) -> list[tuple[int, int, float]]:
+    """(width, height, fps) the camera sends as MJPG (or, without MJPG, any format), largest first."""
+    try:
+        out = subprocess.run(["v4l2-ctl", "-d", device, "--list-formats-ext"], capture_output=True, text=True,
+                             timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    modes: dict[str, set] = {}
+    fmt = size = None
+    for line in out.splitlines():
+        m = re.search(r"\[\d+\]: '(\w+)'", line)
+        if m:
+            fmt = m.group(1)
+            continue
+        m = re.search(r"Size: Discrete (\d+)x(\d+)", line)
+        if m:
+            size = (int(m.group(1)), int(m.group(2)))
+            continue
+        m = re.search(r"\(([\d.]+) fps\)", line)
+        if m and fmt and size:
+            modes.setdefault(fmt, set()).add((*size, round(float(m.group(1)), 2)))
+    pick = modes.get("MJPG") or next(iter(modes.values()), set())
+    return sorted(pick, key=lambda m: (-m[0] * m[1], -m[2]))
+
+
 class V4L2Controls:
     def __init__(self, device: str):
         self.device = device
         self._tool = bool(shutil.which("v4l2-ctl"))
         self._saved: dict[str, int] = {}
+        self._ranges: dict[str, tuple[int, int]] = {}
 
     @property
     def available(self) -> bool:
@@ -55,9 +133,9 @@ class V4L2Controls:
         return out
 
     def ranges(self) -> dict[str, tuple[int, int]]:
+        if self._ranges or not self.available:
+            return dict(self._ranges)
         out = {}
-        if not self.available:
-            return out
         for line in self._run("--list-ctrls").splitlines():
             parts = line.split()
             if len(parts) > 1 and "min=" in line:
@@ -66,7 +144,8 @@ class V4L2Controls:
                     out[parts[0]] = (int(kv["min"]), int(kv["max"]))
                 except (KeyError, ValueError):
                     pass
-        return out
+        self._ranges = out
+        return dict(out)
 
     def set(self, values: dict[str, int]) -> None:
         if not self.available or not values:
@@ -74,9 +153,17 @@ class V4L2Controls:
         if not self._saved:
             self._saved = self.get(CONTROL_ORDER)
             atexit.register(self.restore)
+        ranges = self.ranges()
         for name in CONTROL_ORDER:
             if name in values and values[name] is not None:
-                self._run(f"--set-ctrl={name}={int(values[name])}")
+                v = int(values[name])
+                if name in ranges:          # another camera's values: exposure and gain fit to this one's
+                    lo, hi = ranges[name]   # range, the rest left alone when out of it
+                    if name in ("exposure_time_absolute", "gain"):
+                        v = min(max(v, lo), hi)
+                    elif not lo <= v <= hi:
+                        continue
+                self._run(f"--set-ctrl={name}={v}")
 
     def restore(self) -> None:
         if self._saved:
@@ -131,7 +218,9 @@ class CaptureThread:
         self.size = (width, height)
         self.fps_req = fps
         self.loop = loop
-        self.is_file = not source.startswith("/dev/video") and not source.isdigit()
+        self.is_file = not source.startswith("/dev/") and not source.isdigit()
+        # a webcam whose device is gone: find(): another to open instead, or None
+        self.find: Callable[[], str | None] | None = None
         self.fps = 0.0
         self.status = "starting"
         self.frame_count = 0
@@ -156,12 +245,18 @@ class CaptureThread:
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.size[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.size[1])
         cap.set(cv2.CAP_PROP_FPS, self.fps_req)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        # two buffers: with one, the driver has nowhere to put the next frame while this one is read,
+        # and a fast camera loses every other frame (an ELP at 90 fps came in at 45)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 2)
         return cap
 
     def _run(self):
         times: list[float] = []
         while not self._stop.is_set():
+            if not self.is_file and self.find and not Path(self.source).exists():
+                other = self.find()
+                if other:
+                    self.source = other
             cap = self._open()
             if not cap.isOpened():
                 self.status = f"cannot open {self.source}"

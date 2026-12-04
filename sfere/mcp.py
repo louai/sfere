@@ -136,8 +136,11 @@ TOOLS = [
      "gain, and focus (0 far .. 250 near; auto_focus true hands it back to the camera); digital zoom (1-4, the "
      "tracker looks at part of the frame around zoom_center [x, y], 0..1) and crop ([x0, y0, x1, y1]: the ball "
      "counts only inside; [] for none), neither of which affects the projection setup; and the camera's own "
-     "hw_zoom/hw_pan/hw_tilt (V4L2), which change its view (run the projection setup again). Saved like the Camera tab.",
-     _obj({"exposure": {"type": "integer"}, "gain": {"type": "integer"}, "focus": {"type": "integer"},
+     "hw_zoom/hw_pan/hw_tilt (V4L2), which change its view (run the projection setup again). Saved like the Camera tab. "
+     "The result lists the webcams connected and the current one's modes; device (a path from that list) switches "
+     "webcam, mode [width, height, fps] picks one of its modes (run the projection setup again after either).",
+     _obj({"device": {"type": "string"}, "mode": {"type": "array", "items": {"type": "number"}},
+           "exposure": {"type": "integer"}, "gain": {"type": "integer"}, "focus": {"type": "integer"},
            "auto_focus": {"type": "boolean"}, "zoom": {"type": "number"},
            "zoom_center": {"type": "array", "items": {"type": "number"}},
            "crop": {"type": "array", "items": {"type": "number"}}, "hw_zoom": {"type": "integer"},

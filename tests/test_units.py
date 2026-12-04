@@ -154,3 +154,30 @@ def test_missing_input_files_are_refused(tmp_path, capsys):
         with pytest.raises(SystemExit) as e:
             main(argv)
         assert e.value.code == 2 and "no such file" in capsys.readouterr().err
+
+
+def test_webcam_modes_and_fallback(monkeypatch, tmp_path):
+    """A webcam's modes from v4l2-ctl (MJPG preferred); a missing device falls back to one connected."""
+    import subprocess
+    from sfere import camera
+    listing = """ioctl: VIDIOC_ENUM_FMT
+	[0]: 'MJPG' (Motion-JPEG, compressed)
+		Size: Discrete 1280x720
+			Interval: Discrete 0.011s (90.000 fps)
+			Interval: Discrete 0.033s (30.000 fps)
+		Size: Discrete 640x480
+			Interval: Discrete 0.008s (120.000 fps)
+	[1]: 'YUYV' (YUYV 4:2:2)
+		Size: Discrete 1920x1080
+			Interval: Discrete 0.200s (5.000 fps)
+"""
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, listing, ""))
+    assert camera.camera_modes("/dev/video1") == [(1280, 720, 90.0), (1280, 720, 30.0), (640, 480, 120.0)]
+    monkeypatch.setattr(camera, "list_cameras", lambda: [{"path": "/dev/v4l/by-id/elp", "device": "/dev/video1",
+                                                           "name": "Global Shutter Camera"}])
+    dev, note = camera.pick_device(str(tmp_path / "video0"))
+    assert dev == "/dev/v4l/by-id/elp" and "Global Shutter Camera" in note
+    here = tmp_path / "video3"
+    here.touch()
+    assert camera.pick_device(str(here)) == (str(here), "")
+    assert not camera.CaptureThread("/dev/v4l/by-id/elp", lambda f, t: None).is_file

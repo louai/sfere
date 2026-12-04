@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .camera import camera_modes, list_cameras, same_device
+
 
 def socket_path() -> Path:
     if os.environ.get("SFERE_CONTROL_SOCKET"):       # tests, or a second sfere
@@ -374,10 +376,25 @@ class Commands:
     def cmd_camera(self, exposure: int | None = None, gain: int | None = None, focus: int | None = None,
                    auto_focus: bool | None = None, zoom: float | None = None, zoom_center: list | None = None,
                    crop: list | None = None, hw_zoom: int | None = None, hw_pan: int | None = None,
-                   hw_tilt: int | None = None):
+                   hw_tilt: int | None = None, device: str | None = None, mode: list | None = None):
         """The webcam's exposure, gain and focus, digital zoom and crop, and the camera's own zoom/pan/tilt,
         as the Camera tab sets them (saved with the settings)."""
         eng, cam = self.app.engine, self.app.settings["camera"]
+        if device is not None or mode is not None:
+            cams = list_cameras()
+            target = device or (eng.capture.source if eng.video is None else cam["device"])
+            if device is not None and not any(same_device(c["path"], device) for c in cams):
+                raise CommandError(f"no webcam {device}; connected: " + (", ".join(c["path"] for c in cams) or "none"))
+            pick = None
+            if mode is not None:
+                if len(mode) != 3:
+                    raise CommandError("mode is [width, height, fps]")
+                modes = camera_modes(target)
+                pick = next((m for m in modes if (m[0], m[1]) == (int(mode[0]), int(mode[1]))
+                             and abs(m[2] - float(mode[2])) < 0.5), None)
+                if pick is None:
+                    raise CommandError("that camera's modes: " + ", ".join(f"{w}x{h}@{f:g}" for w, h, f in modes))
+            eng.set_camera(target, pick)
         if zoom is not None:
             cam["zoom"] = min(max(float(zoom), 1.0), 4.0)
         if zoom_center is not None:
@@ -391,7 +408,7 @@ class Commands:
         if ctl is None or not ctl.available:
             if any(v is not None for v in (exposure, gain, focus, auto_focus, hw_zoom, hw_pan, hw_tilt)):
                 raise CommandError("the camera has no adjustable controls (or a video is playing instead)")
-            return {"settings": {k: cam.get(k) for k in ("zoom", "zoom_center", "crop")}}
+            return {"settings": {k: cam.get(k) for k in ("zoom", "zoom_center", "crop")}, **self._webcams()}
         if ctl is None or not ctl.available:
             raise CommandError("the camera has no adjustable controls (or a video is playing instead)")
         values = {}
@@ -417,7 +434,18 @@ class Commands:
                        "zoom_absolute", "pan_absolute", "tilt_absolute"])
         return {"settings": {k: cam.get(k) for k in ("exposure", "gain", "focus", "lock_focus", "zoom", "zoom_center",
                                                      "crop", "hw_zoom", "hw_pan", "hw_tilt")},
-                "camera_reports": now}
+                "camera_reports": now, **self._webcams()}
+
+    def _webcams(self) -> dict:
+        eng, cam = self.app.engine, self.app.settings["camera"]
+        current = eng.capture.source if eng.video is None else None
+        out = {"webcams": [{**c, "current": bool(current and same_device(c["path"], current))} for c in list_cameras()],
+               "mode": [cam.get("width"), cam.get("height"), cam.get("fps")], "fps_now": round(eng.capture.fps, 1)}
+        if current:
+            out["modes"] = sorted({f"{w}x{h}@{f:g}" for w, h, f in camera_modes(current) if f >= 25})
+        if eng.camera_note:
+            out["note"] = eng.camera_note
+        return out
 
     def cmd_calibrate_ball(self, x: float | None = None, y: float | None = None):
         """Read the ball's color at (x, y) in the camera image (0..1, as the camera sees it, not

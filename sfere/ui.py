@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from .audio.sources import DEFAULT_MONITOR, FileSource, list_sources
-from .camera import camera_controls_from_settings
+from .camera import camera_controls_from_settings, camera_modes, list_cameras, same_device
 from .projection import M_PER_IN, length
 from .fx.builtin import BUILTIN
 from .fx.shaders import ShaderEffect
@@ -47,7 +47,8 @@ class Panels:
         self.calib_msg = ""
         self.file_path = ""
         self.layer_search = ""
-        self._ranges, self._ranges_at = {}, 0.0
+        self._ranges, self._ranges_at, self._ranges_dev = {}, 0.0, None
+        self._cams, self._cams_at, self._modes = [], -10.0, {}
         self.touch = app.touch
         style = self.imgui.get_style()
         self._base = {k: getattr(style, k) for k in SIZES}
@@ -101,6 +102,8 @@ class Panels:
         """The webcam's controls and their ranges, read once it's there (it may be plugged in after
         sfere starts); tried again every few seconds until then."""
         ctl = self.app.engine.controls
+        if ctl is not None and ctl.device != self._ranges_dev:       # another webcam
+            self._ranges, self._ranges_at, self._ranges_dev = {}, 0.0, ctl.device
         if not self._ranges and ctl and ctl.available and time.monotonic() - self._ranges_at > 3.0:
             self._ranges_at = time.monotonic()
             self._ranges = ctl.ranges()
@@ -258,7 +261,7 @@ class Panels:
         im, app, eng = self.imgui, self.app, self.app.engine
         cfg = eng.tracker.config
         cam = app.settings["camera"]
-        src = Path(eng.video).name if eng.video else f"webcam {eng.capture.source}"
+        src = Path(eng.video).name if eng.video else (self._camera_label() or f"webcam {eng.capture.source}")
         im.text(f"Source: {src}{'  + its music' if eng.audio_file else ''}   {eng.capture.status}   "
                 f"{eng.capture.fps:.1f} fps   tracking {eng.tracker.last_ms:.2f} ms   profile: {eng.tracker.active_profile}")
         self._camera_controls(cam)
@@ -338,6 +341,7 @@ class Panels:
         own zoom/pan/tilt, mirror, digital zoom and crop."""
         im, eng = self.imgui, self.app.engine
         im.separator_text("Camera")
+        self._camera_picker(cam)
         if eng.controls and eng.controls.available:
             for key, label in (("exposure", "exposure_time_absolute"), ("gain", "gain")):
                 lo, hi = self.ranges.get(label, (0, 255))
@@ -368,6 +372,71 @@ class Panels:
             im.text_disabled("The camera's own settings are put back when sfere exits.")
         _, eng.mirror = im.checkbox("Mirror", eng.mirror)
         self._zoom_and_crop(cam)
+
+    def _camera_label(self) -> str | None:
+        eng = self.app.engine
+        if eng.video is not None:
+            return None
+        return next((c["name"] for c in self._webcams() if same_device(c["path"], eng.capture.source)), None)
+
+    def _webcams(self) -> list[dict]:
+        """The webcams connected, looked for again every few seconds (plugged in or out)."""
+        now = time.monotonic()
+        if now - self._cams_at > 3.0:
+            self._cams, self._cams_at = list_cameras(), now
+        return self._cams
+
+    def _camera_picker(self, cam: dict):
+        """Which webcam, and which of its modes (size and frame rate)."""
+        im, eng = self.imgui, self.app.engine
+        cams = self._webcams()
+        current = eng.capture.source if eng.video is None else cam["device"]
+        idx = next((i for i, c in enumerate(cams) if same_device(c["path"], current)), -1)
+        label = f"{cams[idx]['name']} ({cams[idx]['device']})" if idx >= 0 else (
+            "no webcam connected" if not cams else f"{current} (not connected)")
+        im.set_next_item_width(min(self.px(420), im.get_content_region_avail().x * 0.7))
+        if im.begin_combo("Webcam", label):
+            for i, c in enumerate(cams):
+                if im.selectable(f"{c['name']} ({c['device']})##cam{i}", i == idx)[0] and i != idx:
+                    eng.set_camera(c["path"])
+                    self._modes.pop(c["device"], None)
+            im.end_combo()
+        if eng.camera_note:
+            im.push_style_color(im.Col_.text, (1, 0.6, 0.3, 1))
+            im.text_wrapped(eng.camera_note + ". Pick it above to keep it.")
+            im.pop_style_color()
+        if idx < 0:
+            return
+        dev = cams[idx]["device"]
+        if dev not in self._modes:
+            self._modes[dev] = camera_modes(dev)
+        modes = self._modes[dev]
+        if not modes:
+            return
+        size = (int(cam.get("width", 1280)), int(cam.get("height", 720)))
+        fps = float(cam.get("fps", 30))
+
+        def name(m):
+            return f"{m[0]}×{m[1]}, {m[2]:g} fps"
+        cur = next((m for m in modes if (m[0], m[1]) == size and abs(m[2] - fps) < 0.5), None)
+        im.set_next_item_width(min(self.px(420), im.get_content_region_avail().x * 0.7))
+        if im.begin_combo("Picture", name(cur) if cur else f"{size[0]}×{size[1]}, {fps:g} fps (not offered)"):
+            for i, m in enumerate(modes):
+                if m[2] < 25:                   # too slow to follow a ball
+                    continue
+                if im.selectable(f"{name(m)}##mode{i}", m == cur)[0] and m != cur:
+                    eng.set_camera(cams[idx]["path"], m)
+            im.end_combo()
+        if im.is_item_hovered():
+            im.set_tooltip("A higher frame rate follows the ball more closely and with less delay. Larger pictures\n"
+                           "cost more to decode; the tracker works on a small copy either way.")
+        exp = cam.get("exposure")
+        if exp and eng.video is None and exp / 10000 > 1.0 / max(fps, 1):
+            im.push_style_color(im.Col_.text, (1, 0.6, 0.3, 1))
+            im.text_wrapped(f"The exposure ({exp / 10:.1f} ms) is longer than a frame at {fps:g} fps "
+                            f"({1000 / fps:.1f} ms): the camera will send fewer frames. Lower it to "
+                            f"{int(10000 / fps)} or less.")
+            im.pop_style_color()
 
     def _zoom_and_crop(self, cam: dict):
         """Digital zoom (more of the tracker's pixels on the ball) and the crop (where the ball can be)."""
@@ -490,6 +559,12 @@ class Panels:
                                "camera sees projected light as colored stripes, some of which look like the ball. The\n"
                                "setup then lengthens the exposure to whole turns of the color wheel (lowering the gain\n"
                                "to match) and reads the ball's color again.")
+        set_with = ((proj.calib or {}).get("camera") or {}).get("name")
+        now_name = self._camera_label()
+        if proj.calibrated and set_with and now_name and set_with != now_name:
+            im.push_style_color(im.Col_.text, (1, 0.6, 0.3, 1))
+            im.text_wrapped(f"The setup was done with {set_with}; the webcam now is {now_name}. Run the setup again.")
+            im.pop_style_color()
         for line, warn in ((proj.summary(), not proj.calibrated and bool(proj.load_error)),
                            (proj.last_result, proj.last_failed), (self.proj_msg, True)):
             if not line:
