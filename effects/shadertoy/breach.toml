@@ -1,0 +1,24 @@
+title = "Breach"
+author = "sfere"
+license = "MIT (written for sfere)"
+source = "effects/shadertoy/breach.glsl"
+gain = 0.9
+dark_at_ball = true   # its hole or trough sits at the ball: darker there, not brighter
+
+[params.size]
+default = 0.26
+min = 0.08
+max = 0.5
+help = "the hole's size (picture heights)"
+
+[params.follow]
+default = 0.3
+min = 0.0
+max = 1.0
+help = "0: the hole stays put; 1: it follows the ball"
+
+[params.wall]
+default = 0.06
+min = 0.0
+max = 0.4
+help = "how brightly the wall around it is lit"

@@ -1,0 +1,23 @@
+title = "Gateway"
+author = "sfere"
+license = "MIT (written for sfere)"
+source = "effects/shadertoy/gateway.glsl"
+gain = 1.0
+
+[params.size]
+default = 0.32
+min = 0.12
+max = 0.5
+help = "the ring's radius (picture heights)"
+
+[params.surface]
+default = 1.0
+min = 0.0
+max = 2.0
+help = "the brightness of the surface inside"
+
+[params.follow]
+default = 0.2
+min = 0.0
+max = 1.0
+help = "0: stays put; 1: follows the ball"

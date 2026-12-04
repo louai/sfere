@@ -1,0 +1,24 @@
+title = "Liquid wall"
+author = "sfere"
+license = "MIT (written for sfere)"
+source = "effects/shadertoy/liquid_wall.glsl"
+gain = 1.0
+dark_at_ball = true   # its hole or trough sits at the ball: darker there, not brighter
+
+[params.tiles]
+default = 9.0
+min = 3.0
+max = 24.0
+help = "tiles across the picture's height"
+
+[params.refraction]
+default = 1.0
+min = 0.0
+max = 3.0
+help = "how much the water bends the tiles"
+
+[params.wall]
+default = 0.08
+min = 0.0
+max = 0.4
+help = "how brightly the tiles show"
