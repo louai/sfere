@@ -80,6 +80,7 @@ DEFAULTS: dict = {
         "max_stretch": 0.08,  # how far a track may be sped up or slowed down
         "follow_movement": True,   # nudge the playing track's tempo toward the movement
         "volume": 1.0,
+        "favorites_more_often": True,   # a set picks its genre's favorites (L in a set) more often
     },
     "projection": {
         # Front projection with the camera on the projector (sfere/projection). Corners and masks

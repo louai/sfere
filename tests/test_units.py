@@ -181,3 +181,34 @@ def test_webcam_modes_and_fallback(monkeypatch, tmp_path):
     here.touch()
     assert camera.pick_device(str(here)) == (str(here), "")
     assert not camera.CaptureThread("/dev/v4l/by-id/elp", lambda f, t: None).is_file
+
+
+def test_favorites(tmp_path):
+    """Favorite the playing or the prior track; kept on disk; a set's picker prefers favorites."""
+    import random
+    from types import SimpleNamespace
+    from sfere.app import App
+    from sfere.music.favorites import Favorites
+    from sfere.music.picker import choose
+    fav = Favorites(tmp_path / "favorites.json")
+    tracks = [{"id": f"t{i}", "title": f"T{i}", "artist": f"A{i}", "bpm": 128.0, "key": "8A", "duration": 300,
+               "link": f"https://audius.co/t{i}"} for i in range(4)]
+    # the App's track and favorite logic, without a window
+    app = SimpleNamespace(favorites=fav, last_set=[], dj_log=[], settings={"music": {"genre": "techno"}},
+                          dj=SimpleNamespace(history=tracks[:3], playing=tracks[2]))
+    app.track = App.track.__get__(app)
+    assert app.track("playing")["id"] == "t2" and app.track("prior")["id"] == "t1"
+    assert "♥" in App.favorite(app, "prior") and fav.has("t1")
+    assert "Already" in App.favorite(app, "prior", True)
+    App.favorite(app, "playing")
+    assert "No longer" in App.favorite(app, "playing") and not fav.has("t2")
+    app.dj, app.last_set = None, tracks[:3]
+    assert app.track("prior")["id"] == "t2" and app.track("playing") is None
+    # on disk, newest first, with an .m3u; for the genre it was made in
+    again = Favorites(tmp_path / "favorites.json")
+    assert [t["id"] for t in again.tracks] == ["t1"] and again.for_genre("techno")[0]["set_genre"] == "techno"
+    assert "https://audius.co/t1" in (tmp_path / "favorites.m3u").read_text()
+    # the picker prefers a favorite among equals
+    pool = [dict(t) for t in tracks]
+    pool[3]["fav"] = True
+    assert choose(pool, 128.0, None, set(), n=1, rng=random.Random(0))[0]["id"] == "t3"

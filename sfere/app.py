@@ -139,6 +139,9 @@ class App:
         self.engine.motion = self.motion
         self.dj = None                  # music.session.Session while a DJ set plays
         self.dj_log: list[str] = []
+        from .music.favorites import Favorites
+        self.favorites = Favorites()
+        self.last_set: list[dict] = []  # the tracks of the set that played last, after it stopped
         from .cycle import SceneCycle
         self.cycle = SceneCycle(self.settings["cycle"])
         self.recording = None           # outputs.recorder.Recording while recording
@@ -346,6 +349,8 @@ class App:
             self.toggle_cycle()
         elif key == g.KEY_J:
             self.toggle_set()
+        elif key == g.KEY_L:
+            self.favorite("prior" if shift else "playing")
         elif key == g.KEY_SPACE:
             self.freeze = not self.freeze
         elif key == g.KEY_P:
@@ -377,7 +382,8 @@ class App:
         genre = genres.find(self.settings, self.settings["music"].get("genre", "techno"))
         self.motion.set_genre(genre)
         self.dj = Session(self.engine.audio, self.motion, self.settings["music"],
-                          play_audio=self.engine.play_audio, genre=genre).start()
+                          play_audio=self.engine.play_audio, genre=genre, favorites=self.favorites).start()
+        return True
 
     def set_genre(self, key: str) -> dict:
         """Choose the set's genre (also mid-set: the next picks come from it)."""
@@ -388,14 +394,50 @@ class App:
         if self.dj and self.dj.genre != genre:
             self.dj.set_genre(genre)
         return genre
-        return True
 
     def stop_set(self):
         dj, self.dj = self.dj, None
         if dj:
+            self.last_set = list(dj.history)
             saved = dj.stop()
             if saved:
                 self.dj_log.append(f"Set list saved: {saved}")
+
+    def track(self, which: str = "playing") -> dict | None:
+        """The DJ set's playing track, or the one before it ("prior": also, once the set has stopped,
+        the last one it played)."""
+        dj = self.dj
+        if which == "playing":
+            return dj.playing if dj else None
+        if dj is None:
+            return self.last_set[-1] if self.last_set else None
+        played = list(dj.history)
+        playing = dj.playing
+        if playing and played and played[-1]["id"] == playing["id"]:
+            played = played[:-1]
+        return played[-1] if played else None
+
+    def favorite(self, which: str = "playing", on: bool | None = None) -> str:
+        """Favorite (on=True), unfavorite (False) or toggle (None) the playing or prior track.
+        Returns what happened, also shown in the Music tab."""
+        t = self.track(which)
+        if t is None:
+            msg = "No track is playing" if which == "playing" else "No track has played before this one"
+        else:
+            fav = self.favorites
+            was = fav.has(t)
+            now = (not was) if on is None else on
+            if now and not was:
+                fav.add(t, self.settings["music"].get("genre", ""))
+            elif was and not now:
+                fav.remove(t)
+            name = f"{t.get('artist', '?')} – {t.get('title', '?')}"
+            msg = (f"♥ {name}" if now else f"No longer a favorite: {name}") if now != was else \
+                (f"Already a favorite: {name}" if now else f"Not a favorite: {name}")
+            if fav.error:
+                msg += f" ({fav.error})"
+        self.dj_log.append(msg)
+        return msg
 
     def toggle_cycle(self):
         cfg = self.settings["cycle"]

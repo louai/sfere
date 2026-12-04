@@ -57,6 +57,8 @@ def score(t: dict, target: float, prev: dict | None, max_stretch: float, rng: ra
         if t.get("artist") == prev.get("artist"):
             out -= 2.0
     out += 0.5 * min(1.0, math.log1p(t.get("plays", 0)) / math.log(1e6))
+    if t.get("fav"):
+        out += 1.0                            # a favorite: picked more often, still where it fits
     return out + 0.3 * rng.random()          # a little variety between sets
 
 

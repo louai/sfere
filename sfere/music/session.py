@@ -39,8 +39,9 @@ MIN_GRID_CONFIDENCE = 0.25
 
 class Session:
     def __init__(self, audio_engine, motion, cfg: dict, play_audio: bool = True, audius: Audius | None = None,
-                 genre: dict | None = None):
+                 genre: dict | None = None, favorites=None):
         self.audio_engine, self.motion, self.cfg = audio_engine, motion, cfg
+        self.favorites = favorites             # favorites.Favorites: a set prefers its genre's
         self.genre = genre or genres_mod.DEFAULTS[1]
         self._genre_changed = 0.0
         self.play_audio = play_audio
@@ -217,7 +218,22 @@ class Session:
                     found[t["id"]] = meta
         if found:
             self.pool.update(found)
+        self._add_favorites(target)
         self.pool_center = target
+
+    def _add_favorites(self, target: float):
+        """This genre's favorites near the tempo join the candidates, marked so the picker prefers them."""
+        if self.favorites is None or not self.cfg.get("favorites_more_often", True):
+            return
+        for tid, t in self.pool.items():          # favorited in another genre's set, found here too
+            if self.favorites.has(tid):
+                t["fav"] = True
+        for t in self.favorites.for_genre(self.genre.get("key", "")):
+            if t["id"] in self.bad or not t.get("bpm"):
+                continue
+            bpm = genres_mod.in_octave(self.genre, float(t["bpm"]), self.max_stretch)
+            if stretch_needed(bpm, target) <= self.max_stretch:
+                self.pool[t["id"]] = {**self.pool.get(t["id"], {}), **t, "bpm": bpm, "fav": True}
 
     def _prepare(self, meta: dict, tempo: float):
         self.preparing = f"{meta['artist']} – {meta['title']}"

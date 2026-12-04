@@ -877,8 +877,12 @@ class Commands:
                 "target_bpm": round(mt.target_bpm, 1), "locked": mt.locked, "manual_bpm": mt.manual_bpm,
                 "playing_tempo": round(dj.tempo, 2) if dj else None,
                 "status": dj.status if dj else None, "error": (dj.error or None) if dj else None,
-                "queue": [{k: t.get(k) for k in ("state", "artist", "title", "bpm", "key", "link")} for t in dj.queue()]
+                "queue": [{**{k: t.get(k) for k in ("state", "artist", "title", "bpm", "key", "link")},
+                           "favorite": app.favorites.has(t)} for t in dj.queue()]
                 if dj else [], "played": len(dj.history) if dj else 0, "log": app.dj_log[-3:],
+                "prior": ({**{k: app.track("prior").get(k) for k in ("artist", "title", "bpm", "link")},
+                           "favorite": app.favorites.has(app.track("prior"))} if app.track("prior") else None),
+                "favorites": len(app.favorites.tracks),
                 "settings": dict(app.settings["music"])}
 
     def cmd_music_start(self, genre: str | None = None):
@@ -928,6 +932,19 @@ class Commands:
     def cmd_music_stop(self):
         self.app.stop_set()
         return {"set": "off", "log": self.app.dj_log[-2:]}
+
+    def cmd_music_favorite(self, track: str = "playing", favorite: bool | None = True, list: bool = False):
+        """Favorite (or with favorite=false, unfavorite) the playing track or the one before it;
+        list: the favorites."""
+        out = {}
+        if track not in ("playing", "prior", "none"):
+            raise CommandError("track is 'playing', 'prior' or 'none'")
+        if track != "none":
+            out["result"] = self.app.favorite(track, favorite)
+        if list:
+            out["favorites"] = [{k: t.get(k) for k in ("artist", "title", "bpm", "key", "set_genre", "favorited", "link")}
+                                for t in self.app.favorites.tracks]
+        return out
 
     def cmd_music_skip(self):
         if not self.app.dj:

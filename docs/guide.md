@@ -206,6 +206,8 @@ sfere can play the music too: it reads a tempo from the way you move the ball, f
 - **Following you.** When your movement speeds up or slows down, the playing track follows, up to 2 % every 8 bars, and the next tracks are picked at the new tempo. **Lock the tempo** holds it where it is; **Set it by hand** sets a tempo yourself. Turn off **Speed up or slow down the playing track to follow** to change tempo only between tracks.
 - **What sfere listens to.** During a set the visuals follow the set itself, so other apps' sound is muted for sfere's ears (not for yours).
 
+To keep a track you like, press **♡** beside it in **The set** (it turns into a red **♥**), or press **L** while it plays. **Shift+L**, or the ♡ on the row marked ◀, favorites the track that played before it, which is handy when you only notice you liked a track once the next one has mixed in. After a set stops, that row shows the last track it played. **Favorites** in the Music tab lists them, with links to Audius; they're saved in `~/Music/sfere/favorites.json` and `favorites.m3u`. A set in the genre a favorite was made in adds it to the tracks it picks from whenever it's near the tempo, and picks it a little more often (**Pick favorites more often** turns that off).
+
 The music comes from Audius (audius.co), an open platform where artists share their tracks. Tracks are downloaded for the current set only and deleted when it stops; the set list (artists, titles, links) is saved to `~/Music/sfere` as an `.m3u` playlist and a `.json` file. Credit goes to the artists shown. Playing a set at a public or paid event may need a performance licence from the venue, as with any recorded music.
 
 ## 4. Output: the projector
@@ -412,6 +414,8 @@ Keys work when either sfere window has focus, unless you are typing in a text fi
 | R | Start or stop recording |
 | A | Cycle through the scenes on or off |
 | J | Start or stop a DJ set |
+| L | Favorite the DJ set's playing track (again: unfavorite) |
+| Shift+L | Favorite the track before it |
 | M | Mirror the camera |
 | D | Debug marker on the output |
 | C | Show the Camera tab |

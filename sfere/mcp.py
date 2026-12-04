@@ -115,6 +115,11 @@ TOOLS = [
      _obj({"genre": {"type": "string", "description": "A genre key from music_genres."}}), "music_start"),
     ("music_stop", "Stop the DJ set (the set list is saved to ~/Music/sfere).", _obj(), "music_stop"),
     ("music_skip", "Mix into the next track now (a short 4-bar mix on the next bar).", _obj(), "music_skip"),
+    ("music_favorite", "Favorite the DJ set's playing track (track 'playing') or the one before it ('prior'; after a "
+     "set stops, the last it played); favorite=false unfavorites; track 'none' with list=true just lists the "
+     "favorites. Favorites are saved in ~/Music/sfere/favorites.json/.m3u and picked more often in their genre's sets.",
+     _obj({"track": {"type": "string", "enum": ["playing", "prior", "none"], "default": "playing"},
+           "favorite": {"type": "boolean", "default": True}, "list": {"type": "boolean"}}), "music_favorite"),
     ("music_tempo", "Steer the set's tempo: lock the target, set a manual BPM (0 or null to follow the movement "
      "again), whether the playing track's tempo follows changes, or the genre.",
      _obj({"lock": {"type": "boolean"}, "manual_bpm": {"type": ["number", "null"]}, "follow": {"type": "boolean"},

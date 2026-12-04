@@ -1254,6 +1254,53 @@ class Panels:
                                 "lower the camera's exposure, or calibrate the ball again with the projector on.")
 
     # ---------------------------------------------------------------- music
+    def _heart(self, t: dict, key: str):
+        """A button that favorites or unfavorites a track."""
+        im, app = self.imgui, self.app
+        on = app.favorites.has(t)
+        if on:
+            im.push_style_color(im.Col_.text, (1.0, 0.35, 0.45, 1.0))
+        if im.small_button(f"{'♥' if on else '♡'}##fav{key}"):
+            if on:
+                app.favorites.remove(t)
+            else:
+                app.favorites.add(t, app.settings["music"].get("genre", ""))
+        if on:
+            im.pop_style_color()
+        if im.is_item_hovered():
+            im.set_tooltip("A favorite: kept in ~/Music/sfere/favorites, and picked more often in this genre's sets"
+                           if on else "Make it a favorite")
+
+    def _favorites(self):
+        im, app = self.imgui, self.app
+        fav, cfg = app.favorites, app.settings["music"]
+        tracks = fav.tracks
+        if not im.collapsing_header(f"Favorites ({len(tracks)})###favorites"):
+            return
+        _, cfg["favorites_more_often"] = im.checkbox("Pick favorites more often",
+                                                     bool(cfg.get("favorites_more_often", True)))
+        if im.is_item_hovered():
+            im.set_tooltip("A set adds the favorites made in its genre to the tracks it picks from, when they're\n"
+                           "near the tempo, and prefers them a little.")
+        if fav.error:
+            im.text_colored((1, 0.6, 0.3, 1), fav.error)
+        if not tracks:
+            im.text_disabled("None yet: press ♡ beside a track, or L while it plays.")
+            return
+        from .music import genres
+        names = {g["key"]: g["name"] for g in genres.all_genres(app.settings)}
+        for n, t in enumerate(tracks):
+            self._heart(t, f"f{n}")
+            im.same_line()
+            im.text(f"{t.get('artist', '?')} – {t.get('title', '?')}")
+            im.same_line()
+            im.text_disabled(f"{float(t.get('bpm') or 0):.0f} BPM  {t.get('key') or ''}  "
+                             f"{names.get(t.get('set_genre'), t.get('genre') or '')}  {t.get('favorited', '')}")
+            im.same_line()
+            if im.small_button(f"Audius##f{n}"):
+                subprocess.Popen(["xdg-open", t["link"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        im.text_disabled(f"Saved in {fav.path} (and .m3u)")
+
     def tab_music(self):
         """The DJ set: Audius tracks near the tempo of the ball's movement, mixed by sfere."""
         from .music import genres
@@ -1317,20 +1364,31 @@ class Panels:
 
         im.separator_text("The set")
         queue = dj.queue() if dj else []
+        prior = app.track("prior")
+        rows = ([{**prior, "state": "prior"}] if prior else []) + queue
         if not queue:
             im.text_disabled("Start a set: sfere picks Audius tracks near the target tempo, in matching keys.")
-        for n, t in enumerate(queue):
-            mark = {"playing": "▶", "next": "→", "planned": "·"}[t["state"]]
-            im.text(f"{mark} {t['artist']} – {t['title']}")
+        for n, t in enumerate(rows):
+            self._heart(t, f"q{n}")
             im.same_line()
-            im.text_disabled(f"{t['bpm']:.0f} BPM  {t.get('key') or ''}")
+            mark = {"prior": "◀", "playing": "▶", "next": "→", "planned": "·"}[t["state"]]
+            line = f"{mark} {t['artist']} – {t['title']}"
+            im.text_disabled(line) if t["state"] == "prior" else im.text(line)
+            im.same_line()
+            im.text_disabled(f"{t['bpm']:.0f} BPM  {t.get('key') or ''}"
+                             + ("  (played before)" if t["state"] == "prior" and dj else
+                                "  (played last)" if t["state"] == "prior" else ""))
             im.same_line()
             if im.small_button(f"Audius##q{n}"):
                 subprocess.Popen(["xdg-open", t["link"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if rows:
+            im.text_disabled("L favorites the playing track, Shift+L the one before it.")
         if dj and dj.history:
             n = len(dj.history)
             im.text_disabled(f"{n} track{'s' if n != 1 else ''} played. The set list is saved to ~/Music/sfere "
                              "when the set stops.")
+
+        self._favorites()
 
         im.separator_text("Mixing")
         bars = [4, 8, 16, 32]
