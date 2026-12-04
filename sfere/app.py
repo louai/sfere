@@ -151,6 +151,7 @@ class App:
         self.vcam = None                # outputs.vcam.VirtualCamera
         self.vcam_error = ""
         self._grabbers: dict[str, FrameGrabber] = {}
+        self._grab_times: dict[str, list[float]] = {}   # when each frame waiting in a grabber was drawn
         if self.settings["virtual_camera"].get("enabled"):
             self.set_virtual_camera(True)
         from .control import ControlServer
@@ -549,9 +550,14 @@ class App:
                 if g:
                     g.release()
                 g = self._grabbers[key] = FrameGrabber(self.gl, size)
+                self._grab_times[key] = []
+            # the readback comes a frame later: the data is the frame asked for last time
+            times = self._grab_times.setdefault(key, [])
+            times.append(now)
             data = g.grab(self.last_tex)
             if data is not None:
-                push(data)
+                t = times.pop(0) if len(times) > 1 else now
+                push(data, t) if key == "record" else push(data)
 
     # ------------------------------------------------------------------ projection setup
     def start_projection_setup(self, mode: str = "full") -> str:

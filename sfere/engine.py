@@ -164,7 +164,7 @@ class Engine:
             hook(frame, t)
         rec = self.recording
         if rec is not None:            # as the Camera tab shows it, so a replay looks the same
-            rec.push_camera(frame[:, ::-1] if self.mirror else frame)
+            rec.push_camera(frame[:, ::-1] if self.mirror else frame, t)
 
     def ball(self, t: float | None = None, raw: bool = False, lead: float = 0.0) -> BallState:
         """The ball for rendering at t, mirrored like the camera view unless raw (camera

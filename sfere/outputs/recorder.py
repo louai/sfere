@@ -12,8 +12,11 @@ made from the separate videos when the recording stops (which are then removed).
 
 Video is written to Matroska while recording (it survives a crash), then remuxed to MP4 with
 the sound when the recording stops, by a separate process (outputs/finish.py) that quitting
-sfere doesn't wait for. Frames carry the wall-clock time they arrived, so a
-dropped or late frame doesn't shift the rest.
+sfere doesn't wait for. Frames carry the time they were taken (the camera's) or drawn (the
+output's), and each goes into its slot of a constant-rate video counted from the recording's
+start (outputs/pipe.py), so a dropped or late frame doesn't shift the rest and the video lines up
+with the music. (ffmpeg's own wall-clock timestamps, taken when it read each frame from the pipe,
+repeated and dropped about a quarter of the frames of a 90 fps camera.)
 """
 from __future__ import annotations
 
@@ -64,11 +67,16 @@ def encoder_for(size: tuple[int, int]) -> tuple[list[str], list[str]]:
 
 
 def ffmpeg_video(path: Path, size: tuple[int, int], fps: float, pix_fmt: str) -> list[str]:
+    """One frame in, one frame out, at fps: the frames come already in their time slots (pipe.py)."""
     glob, out = encoder_for(size)
     return ["ffmpeg", "-v", "error", "-y", *glob,
-            "-use_wallclock_as_timestamps", "1", "-f", "rawvideo", "-pix_fmt", pix_fmt, "-s", f"{size[0]}x{size[1]}",
-            "-thread_queue_size", "64", "-i", "-",
-            "-fps_mode", "cfr", "-r", f"{fps:g}", *out, str(path)]
+            "-f", "rawvideo", "-pix_fmt", pix_fmt, "-s", f"{size[0]}x{size[1]}", "-framerate", f"{fps:g}",
+            "-thread_queue_size", "64", "-i", "-", "-r", f"{fps:g}", *out, str(path)]
+
+
+def queue_for(size: tuple[int, int], fps: float) -> int:
+    """Frames a pipe may hold: about 0.3 s (the GPU encoder takes a moment to start), at most 400 MB."""
+    return max(3, min(int(0.3 * fps), int(4e8 // (size[0] * size[1] * 3))))
 
 
 class AudioTap:
@@ -117,11 +125,12 @@ class Recording:
         if output_size:
             self.output_size = output_size
             self.output = FramePipe(ffmpeg_video(Path(f"{self.base}-output.mkv"), output_size, fps, "rgb24"),
-                                    "record:output")
+                                    "record:output", queue=queue_for(output_size, fps), fps=fps, start=self.started)
         if camera_size:
             self.camera_size = camera_size
             self.camera = FramePipe(ffmpeg_video(Path(f"{self.base}-camera.mkv"), camera_size, camera_fps, "bgr24"),
-                                    "record:camera", queue=6)
+                                    "record:camera", queue=queue_for(camera_size, camera_fps), fps=camera_fps,
+                                    start=self.started)
 
     @property
     def elapsed(self) -> float:
@@ -134,19 +143,22 @@ class Recording:
         self._next_output = max(self._next_output + 1.0 / self.fps, now - 0.5 / self.fps)
         return True
 
-    def push_output(self, rgb: bytes) -> None:
+    def push_output(self, rgb: bytes, t: float | None = None) -> None:
+        """t: when the frame was drawn (time.monotonic())."""
         if self.output is not None:
-            self.output.push(rgb)
+            self.output.push(rgb, time.monotonic() if t is None else t)
 
-    def push_camera(self, bgr: np.ndarray) -> None:
+    def push_camera(self, bgr: np.ndarray, t: float | None = None) -> None:
+        """t: when the camera took it (time.monotonic())."""
         if self.camera is not None and bgr.shape[1::-1] == self.camera_size:
-            self.camera.push(np.ascontiguousarray(bgr).tobytes())
+            self.camera.push(np.ascontiguousarray(bgr).tobytes(), time.monotonic() if t is None else t)
 
     def status(self) -> str:
         parts = []
         for pipe in (self.output, self.camera):
             if pipe is not None:
-                state = pipe.error or (f"{pipe.written} frames" + (f", {pipe.dropped} dropped" if pipe.dropped else ""))
+                state = pipe.error or (f"{pipe.written} frames" + (f", {pipe.dropped} dropped" if pipe.dropped else "")
+                                       + (f", {pipe.repeated} repeated" if pipe.repeated else ""))
                 parts.append(f"{pipe.name.split(':')[1]}: {state}")
         return "   ".join(parts)
 

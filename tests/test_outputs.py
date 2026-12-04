@@ -101,3 +101,21 @@ def test_stacked_recording_is_one_video(tmp_path, out_size, cam_size):
                             "-pix_fmt", "gray", "-"], capture_output=True).stdout
     img = np.frombuffer(frame, np.uint8).reshape(h + cam_h, w)
     assert img[: h // 2].mean() > 150 and img[h + cam_h // 2:].mean() < 40
+
+
+def test_frames_go_into_their_time_slots():
+    """A timed pipe writes one frame per slot of a constant-rate video: jitter within a frame and a
+    half keeps every frame in order, a gap repeats the frame before, a frame far ahead is left out."""
+    from sfere.outputs.pipe import FramePipe
+    p = FramePipe(["cat"], "test", fps=10.0, start=0.0)
+    try:
+        slots = []
+        for n, t in enumerate([0.0, 0.11, 0.19, 0.32, 0.38, 0.5]):     # 10 fps with jitter
+            slots += p._frames_for(bytes([n]), t)
+        assert slots == [bytes([n]) for n in range(6)] and p.repeated == 0
+        slots = p._frames_for(b"x", 0.92)                              # 0.3 s late: a gap of 3 slots
+        assert slots == [bytes([5])] * 3 + [b"x"] and p.repeated == 3
+        assert p._frames_for(b"y", 0.7) == []                          # well ahead of the next slot
+        assert p._frames_for(b"z", 1.0) == [b"z"]
+    finally:
+        p.close()
