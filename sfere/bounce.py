@@ -41,8 +41,9 @@ class Shape:
                                   "harmonograph"])
         self.round = self.family in ("rose", "spirograph", "epicycloid")
         self.turn = rng.uniform(0, 2 * math.pi) if self.round else 0.0
-        self.spin = rng.choice([-1, 1]) * 2 * math.pi / rng.uniform(60, 150)   # round shapes turn slowly
-        self.drift = rng.choice([-1, 1]) * 2 * math.pi / rng.uniform(40, 120)  # phases slide: the figure morphs
+        # slow enough that each pass draws the figure clearly, quick enough that it's never quite the same
+        self.spin = rng.choice([-1, 1]) * 2 * math.pi / rng.uniform(240, 480)  # round shapes turn slowly
+        self.drift = rng.choice([-1, 1]) * 2 * math.pi / rng.uniform(90, 240)  # phases slide: the figure morphs
         self.reverse = rng.choice([-1.0, 1.0])
         self.turns = 1
         f = self.family
