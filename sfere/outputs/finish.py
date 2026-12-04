@@ -1,4 +1,5 @@
-"""Finishing a recording: add the sound to the MP4s and, for the stacked layout, combine them.
+"""Finishing a recording: add the music to the MP4s (the output's and the camera's) and, for the
+stacked layout, combine them.
 
 This can take a while (stacking encodes the video again), so it runs as its own process,
 started when a recording stops: quitting sfere never waits for it, and it completes even
@@ -20,9 +21,9 @@ from .recorder import encoder_for
 
 
 def add_sound(base: str, kind: str, wav: Path | None) -> tuple[Path, str | None]:
-    """<base>-<kind>.mkv -> .mp4 (output: with the music). Returns (file kept, problem)."""
+    """<base>-<kind>.mkv -> .mp4, with the music when there is a WAV. Returns (file kept, problem)."""
     mkv, mp4 = Path(f"{base}-{kind}.mkv"), Path(f"{base}-{kind}.mp4")
-    audio = ["-i", str(wav)] if kind == "output" and wav else []
+    audio = ["-i", str(wav)] if wav else []
     cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(mkv), *audio, "-map", "0:v", *(["-map", "1:a"] if audio else []),
            "-c:v", "copy", *(["-c:a", "aac", "-b:a", "192k", "-shortest"] if audio else []),
            "-movflags", "+faststart", str(mp4)]

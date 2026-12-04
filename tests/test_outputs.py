@@ -65,10 +65,11 @@ def test_short_recording_has_video_and_sound(tmp_path):
     assert not audio.taps and not rec.messages, rec.messages
     names = sorted(f.name.split("-")[-1] for f in files)
     assert names == ["audio.wav", "camera.mp4", "output.mp4"]
-    out = next(f for f in files if f.name.endswith("output.mp4"))
-    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width",
-                            "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.split()
-    assert "video,64" in probe and any(p.startswith("audio") for p in probe)
+    for name, width in (("output.mp4", 64), ("camera.mp4", 32)):     # both videos carry the music
+        video = next(f for f in files if f.name.endswith(name))
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width",
+                                "-of", "csv=p=0", str(video)], capture_output=True, text=True).stdout.split()
+        assert f"video,{width}" in probe and any(p.startswith("audio") for p in probe), (name, probe)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
