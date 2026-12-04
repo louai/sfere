@@ -31,6 +31,7 @@ class Engine:
         self._lock = threading.Lock()
         self.controls = None
         self.camera_note = ""          # the webcam opened isn't the one in the settings, and why
+        self.bounce_active = False     # bouncing ball mode: the movement's tempo comes from that ball
         self._reapply_at = None            # frame count at which to set the camera controls again
         self.video = video                 # the file playing instead of the webcam, or None
         self.audio_file = audio_file
@@ -153,7 +154,7 @@ class Engine:
             predicted = filt.predict(t)[:2]      # where the ball is in this frame, not at the last one
         obs = self.tracker.process(frame, t, predicted, filt.gate())
         filt.update(obs, t)
-        if self.motion is not None:    # the movement's tempo (DJ set)
+        if self.motion is not None and not self.bounce_active:    # the movement's tempo (DJ set)
             self.motion.feed(t, float(filt.x[2]), float(filt.x[3]), 1.0 if obs is not None else 0.0)
         self.preview = self.tracker.small
         self.preview_mask = self.tracker.mask

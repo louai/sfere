@@ -209,6 +209,11 @@ class Panels:
             app.tap_tempo()
         if self._button("Mirror (M)", app.engine.mirror):
             app.engine.mirror = not app.engine.mirror
+        if self._button("Bouncing ball (O)", app.bounce is not None):
+            app.toggle_bounce()
+        if im.is_item_hovered():
+            im.set_tooltip("sfere's own ball, moving through harmonic shapes instead of the tracked one:\n"
+                           "a new shape at random each time it comes on")
         dj = app.dj
         playing = dj.playing if dj else None
         label = (f"DJ set: {dj.tempo:.0f} BPM (J)###dj" if playing else "DJ set: starting (J)###dj") if dj \
@@ -228,6 +233,8 @@ class Panels:
             app.toggle_recording()
         if rec:
             im.pop_style_color()
+        if app.bounce is not None:
+            self._bounce_controls()
         im.spacing()
         self._scene_combo()
         for msg in app.scenes.messages[-4:]:
@@ -1254,6 +1261,22 @@ class Panels:
                                 "lower the camera's exposure, or calibrate the ball again with the projector on.")
 
     # ---------------------------------------------------------------- music
+    def _bounce_controls(self):
+        im, app = self.imgui, self.app
+        cfg = app.settings["bounce"]
+        im.text(f"Bouncing ball: {app.bounce.shape.name}")
+        im.same_line()
+        if im.small_button("Another shape"):
+            app.toggle_bounce(True)
+        im.set_next_item_width(min(self.px(220), im.get_content_region_avail().x * 0.5))
+        ch, v = self._slider("Speed##bounce", float(cfg.get("speed", 0.5)), 0.1, 2.0, "%.2f")
+        if ch:
+            cfg["speed"] = round(v, 2)
+        im.same_line()
+        _, cfg["follow_tempo"] = im.checkbox("With the music##bounce", bool(cfg.get("follow_tempo", True)))
+        if im.is_item_hovered():
+            im.set_tooltip("Once the music's tempo is known, the shape comes round in a whole number of bars")
+
     def _heart(self, t: dict, key: str):
         """A button that favorites or unfavorites a track."""
         im, app = self.imgui, self.app

@@ -212,3 +212,32 @@ def test_favorites(tmp_path):
     pool = [dict(t) for t in tracks]
     pool[3]["fav"] = True
     assert choose(pool, 128.0, None, set(), n=1, rng=random.Random(0))[0]["id"] == "t3"
+
+
+def test_bouncing_ball():
+    """Each time a new harmonic shape; the ball stays in the picture, moves at about the pace asked,
+    and with a tempo the shape comes round in a whole number of bars."""
+    import math
+    import numpy as np
+    from sfere.bounce import BouncingBall, to_canvas
+    names = set()
+    for seed in range(40):
+        b = BouncingBall(seed)
+        names.add(b.shape.name.split(",")[0])
+        t, pts = 0.0, []
+        for _ in range(600):
+            st = b.ball(t, 16 / 9, 0.5, 120.0 if seed % 2 else 0.0)
+            pts.append((st.x, st.y))
+            t += 1 / 60
+        P = np.array(pts)
+        assert P.min() > 0.03 and P.max() < 0.97 and st.state == "tracking" and st.visible == 1.0
+        if seed % 2:
+            turn = 2 * math.pi * b.shape.turns / b.rate
+            bars = turn / 2.0                                    # a bar at 120 BPM: 2 s
+            assert abs(bars - round(bars)) < 0.01
+        else:
+            speed = np.linalg.norm(np.diff(P * (16 / 9, 1), axis=0), axis=1).mean() * 60
+            assert 0.3 < speed < 0.7
+    assert len(names) >= 6
+    sb = to_canvas(st, 16 / 9)
+    assert abs(sb.u - st.x) < 1e-9 and abs(sb.v - (1 - st.y)) < 1e-9 and abs(sb.x - sb.u * 16 / 9) < 1e-9

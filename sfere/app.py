@@ -142,6 +142,7 @@ class App:
         from .music.favorites import Favorites
         self.favorites = Favorites()
         self.last_set: list[dict] = []  # the tracks of the set that played last, after it stopped
+        self.bounce = None              # bounce.BouncingBall: sfere's own ball instead of the tracked one
         from .cycle import SceneCycle
         self.cycle = SceneCycle(self.settings["cycle"])
         self.recording = None           # outputs.recorder.Recording while recording
@@ -349,6 +350,8 @@ class App:
             self.toggle_cycle()
         elif key == g.KEY_J:
             self.toggle_set()
+        elif key == g.KEY_O:
+            self.toggle_bounce()
         elif key == g.KEY_L:
             self.favorite("prior" if shift else "playing")
         elif key == g.KEY_SPACE:
@@ -438,6 +441,22 @@ class App:
                 msg += f" ({fav.error})"
         self.dj_log.append(msg)
         return msg
+
+    def toggle_bounce(self, on: bool | None = None) -> str:
+        """Bouncing ball mode on or off; each time it comes on, a new shape at random. Returns the
+        shape's name, or "" when off."""
+        from .bounce import BouncingBall
+        on = self.bounce is None if on is None else bool(on)
+        self.bounce = BouncingBall() if on else None
+        self.engine.bounce_active = on       # the camera's ball stops steering the DJ set's tempo
+        return self.bounce.shape.name if on else ""
+
+    def music_bpm(self) -> float:
+        """The music's tempo if it's known: the DJ set's playing tempo, or the analyser's once locked."""
+        if self.dj and self.dj.playing:
+            return float(self.dj.tempo)
+        a = self.engine.audio.analyser
+        return float(a.bpm) if a.locked and a.bpm > 0 else 0.0
 
     def toggle_cycle(self):
         cfg = self.settings["cycle"]
@@ -658,12 +677,23 @@ class App:
         self.engine.tracker.projection = tracking
         # the setup measures the delay from the swap; the ball is read before the frame is drawn
         lead = proj.latency + self._swap_lag if tracking else 0.0
-        ball = self.engine.ball(t, raw=tracking, lead=lead)
+        bounce = self.bounce
+        if bounce is not None:              # sfere's own ball, in the picture's coordinates
+            cfg = self.settings["bounce"]
+            ball = bounce.ball(t, self.scenes.size[0] / max(self.scenes.size[1], 1),
+                               float(cfg.get("speed", 0.5)), self.music_bpm() if cfg.get("follow_tempo", True) else 0.0,
+                               motion=self.motion)
+        else:
+            ball = self.engine.ball(t, raw=tracking, lead=lead)
         audio = self.engine.audio.state(t)
         self.last_ball, self.last_audio = ball, audio
-        if tracking:
-            proj.follow_ball(ball, dt)      # a point of view that follows the ball (pov_follow)
-        self.scenes.ball_mapper = proj.ball_to_canvas if tracking else None
+        if bounce is not None:
+            from .bounce import to_canvas
+            self.scenes.ball_mapper = to_canvas
+        else:
+            if tracking:
+                proj.follow_ball(ball, dt)      # a point of view that follows the ball (pov_follow)
+            self.scenes.ball_mapper = proj.ball_to_canvas if tracking else None
         self.scenes.palette_filter = proj.palette_filter(self.engine.tracker.config)
         if not self.freeze or self.last_tex is None:
             self.last_tex = self.scenes.render(t - self.t0, dt, ball, audio)
@@ -707,7 +737,11 @@ class App:
             kind, what = pattern
             u = {"source": 3, "solid": what} if kind == "solid" else {"source": 2, "card": what, "card_nearest": True}
         else:
-            seg, shape = proj.ball_mask(self.engine, ball, now, dt, size, self._swap_lag)
+            if self.bounce is not None:     # no ball in front of the wall to keep the light off
+                proj._update_dim(ball, dt)
+                proj.last_mask, seg, shape = None, (0.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0)
+            else:
+                seg, shape = proj.ball_mask(self.engine, ball, now, dt, size, self._swap_lag)
             card = proj.card(size)
             u = {"source": 1 if card is not None else 0, "card": card,
                  "warp_inv": proj.warp_inv, "view": proj.view,
@@ -742,6 +776,8 @@ class App:
     def _ball_uv(self):
         from .scenes import map_ball
         b = self.last_ball
+        if self.bounce is not None:           # already in the picture's coordinates
+            return b.x, 1.0 - b.y
         sb = map_ball(b, self.scenes.size[0] / self.scenes.size[1], self.scenes.cam_aspect, self.scenes.aspect_mode)
         u, v = sb.u, sb.v
         if self.scenes.flip[0] < 0:

@@ -777,8 +777,17 @@ class Commands:
     # ------------------------------------------------------------------ show controls
     def cmd_show(self, blackout: bool | None = None, freeze: bool | None = None, mirror: bool | None = None,
                  debug_marker: bool | None = None, fullscreen: str | None = None, window: bool | None = None,
-                 tap_tempo: bool | None = None, pause: bool | None = None):
+                 tap_tempo: bool | None = None, pause: bool | None = None, bouncing_ball=None,
+                 bounce_speed: float | None = None, bounce_with_music: bool | None = None):
         app = self.app
+        if bouncing_ball is not None:
+            if bouncing_ball not in (True, False, "new"):
+                raise CommandError("bouncing_ball is true, false or 'new' (another shape)")
+            app.toggle_bounce(True if bouncing_ball == "new" else bool(bouncing_ball))
+        if bounce_speed is not None:
+            app.settings["bounce"]["speed"] = min(max(float(bounce_speed), 0.1), 2.0)
+        if bounce_with_music is not None:
+            app.settings["bounce"]["follow_tempo"] = bool(bounce_with_music)
         if pause is not None:
             app.paused = bool(pause)
         if blackout is not None:
@@ -799,7 +808,9 @@ class Commands:
         if tap_tempo:
             app.tap_tempo()
         return {"blackout": app.scenes.blackout_target > 0.5, "freeze": app.freeze, "paused": app.paused,
-                "mirror": app.engine.mirror, "fullscreen_on": app.fullscreen_monitor}
+                "mirror": app.engine.mirror, "fullscreen_on": app.fullscreen_monitor,
+                "bouncing_ball": app.bounce.shape.name if app.bounce else None,
+                "bounce": dict(app.settings["bounce"])}
 
     def cmd_record(self, action: str = "status", output: bool | None = None, camera: bool | None = None,
                    height: int | None = None, fps: int | None = None, folder: str | None = None,

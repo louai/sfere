@@ -127,6 +127,11 @@ DEFAULTS: dict = {
         "pov_follow": "off",
         "pov_follow_smoothing_s": 0.3,
     },
+    "bounce": {
+        # Bouncing ball mode (O): sfere's own ball moving through harmonic shapes (sfere/bounce.py)
+        "speed": 0.5,          # picture heights a second, about
+        "follow_tempo": True,  # with the music's tempo known, a whole number of bars per turn of the shape
+    },
     "ui": {
         # auto = on when a touch screen is connected: larger controls, finger scrolling, and
         # XWayland so touches reach the window (sfere/touch.py)

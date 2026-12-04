@@ -86,11 +86,15 @@ TOOLS = [
            "smoothing_s": {"type": "number", "default": 0.15}}, ["target"]), "bind"),
     ("show", "Show controls: blackout, freeze the output, pause (stop rendering the output altogether; the "
      "projector keeps the last frame), mirror the camera, the debug marker, fullscreen on a display (name from "
-     "status), back to a window, or one tap of tap tempo.",
+     "status), back to a window, or one tap of tap tempo. bouncing_ball: true/false, or 'new' for another shape: "
+     "sfere's own ball moving through harmonic shapes (Lissajous, bouncing off the edges or along the floor, roses, "
+     "spirographs, harmonographs) instead of the tracked one, a new one at random each time; bounce_speed (picture "
+     "heights a second, 0.1-2), bounce_with_music (a whole number of bars per turn once the tempo is known).",
      _obj({"blackout": {"type": "boolean"}, "freeze": {"type": "boolean"}, "pause": {"type": "boolean"},
            "mirror": {"type": "boolean"},
            "debug_marker": {"type": "boolean"}, "fullscreen": {"type": "string"}, "window": {"type": "boolean"},
-           "tap_tempo": {"type": "boolean"}}), "show"),
+           "tap_tempo": {"type": "boolean"}, "bouncing_ball": {"type": ["boolean", "string"]},
+           "bounce_speed": {"type": "number"}, "bounce_with_music": {"type": "boolean"}}), "show"),
     ("record", "Start or stop recording, or read its status. Recordings go to ~/Videos/sfere: the output with the "
      "music, the camera, and the music as WAV, as separate files or (layout 'stacked') as one video with the output "
      "on top and the camera below. Settings (output, camera, layout, height 720/1080/1440/0 for full, fps, "

@@ -365,6 +365,10 @@ The last ten built-in scenes follow these rules. Full-screen shaders light the w
 
 A DLP projector shows its colors one after another, on a spinning color wheel. With an exposure shorter than a turn of the wheel, the camera sees projected light as rainbow stripes, and some stripes of almost any color look like a green or cyan ball. With **Steady the projector's colors for the camera** on (the default), the setup notices the stripes and lengthens the camera's exposure to a whole number of turns of the wheel, lowering the gain to keep the brightness, then reads the ball's color again if it is in view. On this projector that took the exposure from 2.4 to 4.2 ms, narrowed the crossed-out hues from most of the circle to the greens, and kept the ball tracked in every scene. The setup's summary says when it changed the exposure.
 
+## Bouncing ball mode
+
+**Bouncing ball (O)** in the toolbar replaces the tracked ball with one of sfere's own, moving through a harmonic shape: a Lissajous figure, a ball bouncing around the edges of the picture or along the floor, a rose, a spirograph or epicycloid, or a harmonograph. Each time the mode comes on, the shape is drawn at random (its family, ratios, phase and slow drift), and **Another shape** draws a new one. The scenes, the visuals' bindings and a DJ set's tempo follow this ball as they would a juggled one, which is handy for trying scenes, for a projection with nobody in front of it, or as a screensaver. **Speed** sets how fast it moves; with **With the music** on, once the music's tempo is known, the shape comes round in a whole number of bars. With projection mapping on there's no dark disc, since there's no ball in front of the wall.
+
 ## Using a touch screen
 
 sfere notices a connected touch screen and switches the control window to touch mode:
@@ -415,6 +419,7 @@ Keys work when either sfere window has focus, unless you are typing in a text fi
 | A | Cycle through the scenes on or off |
 | J | Start or stop a DJ set |
 | L | Favorite the DJ set's playing track (again: unfavorite) |
+| O | Bouncing ball mode on or off (a new shape each time) |
 | Shift+L | Favorite the track before it |
 | M | Mirror the camera |
 | D | Debug marker on the output |
