@@ -169,10 +169,7 @@ def test_shader_follows_ball_and_beat(gl, key):
     h, w, _ = left.shape
     lhalf, rhalf = (lambda im: im[:, : w // 2].mean()), (lambda im: im[:, w // 2:].mean())
     assert left.mean() > 0.001, "draws nothing"
-    if eff.meta.get("dark_at_ball"):      # a hole at the ball (sidecar): it moves, darker where the ball is
-        assert np.abs(left - right).mean() > 0.002, "does not follow the ball"
-    else:
-        assert lhalf(left) > rhalf(left) and rhalf(right) > lhalf(right), "does not follow the ball"
+    assert lhalf(left) > rhalf(left) and rhalf(right) > lhalf(right), "does not follow the ball"
     assert loud.mean() > left.mean() * 1.05, "does not react to uBeat"
 
 
