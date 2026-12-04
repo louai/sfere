@@ -256,6 +256,40 @@ def test_two_setups_with_the_camera_moved(tmp_path, monkeypatch):
     sb = proj.ball_to_canvas(ball, P.size[0] / P.size[1])
     v = proj.proj_to_view([proj.last_ball_proj])[0]
     assert abs(sb.u - v[0]) < 1e-6 and abs(sb.v - (1 - v[1])) < 1e-6
+    # following the ball in two axes: the eye turns to it (pan and tilt), or moves with it
+    still = proj.view
+    proj.cfg["pov_follow"] = "look"
+    assert proj.followed_ball() is None and np.allclose(proj.eye_and_target()[1], target)
+    proj.follow_ball(ball, 1 / 60)
+    B3 = proj.followed_ball()
+    assert B3 is not None and abs(np.linalg.norm(B3) - 1.4) < 0.1          # the projector is the room's origin
+    eye2, target2 = proj.eye_and_target()
+    assert np.allclose(eye2, [1.0, 0.2, -1.5]) and np.allclose(target2, B3, atol=0.003)
+    assert np.allclose(proj.eye_and_target(follow=False)[1], target)        # as set, for the control window
+    assert proj.view is not None and proj.view is not still
+    assert proj.status()["point_of_view"]["follow"] == "look"
+    # smoothed: a ball seen elsewhere moves the point a part of the way in a frame
+    X2 = P.rays([[0.6, 0.4]])[0]
+    X2 = X2 / np.linalg.norm(X2) * 1.4
+    c2, _ = B.project(X2[None])
+    r2 = B.K[0, 0] * 0.04 / np.linalg.norm(X2 - B.C) / B.size[0]
+    ball2 = BallState(x=c2[0, 0], y=c2[0, 1], x_now=c2[0, 0], y_now=c2[0, 1], r=r2, visible=1.0, state="tracking")
+    proj._depth_t = 0.0                     # a new reading of the ball's distance
+    proj.follow_ball(ball2, 0.1)
+    proj._depth_t = 0.0
+    proj.follow_ball(ball2, 1e6)            # long after: there
+    far = proj.followed_ball().copy()
+    assert np.linalg.norm(far - B3) > 0.2
+    lost = BallState(x=0.5, y=0.5, x_now=0.5, y_now=0.5, r=0.0, visible=0.0, state="lost")
+    proj.follow_ball(lost, 1.0)
+    assert np.allclose(proj.followed_ball(), far)                        # stays where the ball was lost
+    proj.cfg["pov_follow"] = "move"
+    eye3, target3 = proj.eye_and_target()
+    assert np.allclose(eye3[:2], far[:2], atol=0.003) and eye3[2] == pytest.approx(-1.5)
+    assert np.allclose(target3, target) and proj.view is not None
+    proj.cfg["pov_follow"] = "off"
+    proj.follow_ball(ball, 1 / 60)
+    assert proj.followed_ball() is None and np.allclose(proj.eye_and_target()[0], [1.0, 0.2, -1.5])
     proj.cfg["pov"] = "projector"
     # loading again finds both setups
     again = Projection(s)

@@ -170,7 +170,9 @@ TOOLS = [
      "ball_diameter_in; units ('metric' or 'imperial') sets how the app shows them. pov: whose eyes the picture is "
      "made for on a corner or curve: 'projector', 'camera', or 'custom' (needs the camera apart and both setups) "
      "with pov_eye and pov_target as [right, up, ahead] in meters in the room as seen from the projector ([] = the "
-     "camera's place / the wall's middle); the corners then work as seen from that eye. lens: the camera's lens "
+     "camera's place / the wall's middle); the corners then work as seen from that eye. pov_follow (custom only) "
+     "tracks the ball in two axes: 'look' turns the eye to the ball (pan and tilt), 'move' moves the eye with it "
+     "(left-right and up-down, keeping its distance ahead), 'off' (default) keeps it still. lens: the camera's lens "
      "distortion, 'measured' by the setup on the wall's flat faces, 'manual' (lens_corner_pct: how far the "
      "picture's corners move when straightened, + for barrel) or 'off'; status 'lens' says what was measured.",
      _obj({"action": {"type": "string", "enum": ["status", "setup", "setup_lens", "measure_ball", "cancel", "forget",
@@ -183,6 +185,7 @@ TOOLS = [
            "lens": {"type": "string", "enum": ["measured", "manual", "off"]}, "lens_corner_pct": {"type": "number"},
            "pov_eye": {"type": "array", "items": {"type": "number"}},
            "pov_target": {"type": "array", "items": {"type": "number"}},
+           "pov_follow": {"type": "string", "enum": ["off", "look", "move"]},
            "enabled": {"type": "boolean"}, "ball_mask": {"type": "boolean"}, "mask_size": {"type": "number"},
            "nudge_disc_px": {"type": "array", "items": {"type": "number"}},
            "reset_disc_offset": {"type": "boolean"}, "latency_adjust_ms": {"type": "number"},

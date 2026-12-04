@@ -619,6 +619,8 @@ class App:
         ball = self.engine.ball(t, raw=tracking, lead=lead)
         audio = self.engine.audio.state(t)
         self.last_ball, self.last_audio = ball, audio
+        if tracking:
+            proj.follow_ball(ball, dt)      # a point of view that follows the ball (pov_follow)
         self.scenes.ball_mapper = proj.ball_to_canvas if tracking else None
         self.scenes.palette_filter = proj.palette_filter(self.engine.tracker.config)
         if not self.freeze or self.last_tex is None:

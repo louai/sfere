@@ -35,6 +35,7 @@ DEFAULT_LATENCY = 0.15       # before the setup has measured it
 GUIDE_WIDTH = 1280           # pixels across the guides image
 LOST_DISC_S = 0.6            # the disc stays this long where the ball was lost
 RADIUS_HOLD_S = 8.0          # the disc's size lets go of a larger ball over this long
+FOLLOW_STEP_M = 0.005        # a point of view following the ball moves in steps this fine
 
 
 def path():
@@ -94,6 +95,7 @@ class Projection:
         self._lens_cache: dict = {}
         self._view_key = None
         self._view = None
+        self._ball_room = None          # the ball in the room (m), smoothed, for a point of view that follows it
         self.view_error = ""
         self._card = None
         self._guide_key = None
@@ -427,15 +429,53 @@ class Projection:
         return f"The ball measures {length(diameter, u, small=True)} across, {length(d, u)} from the camera"
 
     # ------------------------------------------------------------------ point of view (pov.py)
-    def eye_and_target(self) -> tuple[np.ndarray, np.ndarray] | None:
-        """The custom eye and what it looks at, in the room (m); defaults: the camera, the wall's middle."""
+    def eye_and_target(self, follow: bool = True) -> tuple[np.ndarray, np.ndarray] | None:
+        """The custom eye and what it looks at, in the room (m); defaults: the camera, the wall's middle.
+        With follow, as the ball moves them (pov_follow); without, as set."""
         rig = self.rig
         if rig is None or rig.surface is None:
             return None
         eye, target = self.cfg.get("pov_eye") or [], self.cfg.get("pov_target") or []
         eye = np.asarray(eye, np.float64) if len(eye) == 3 else rig.camera_in_room
         target = np.asarray(target, np.float64) if len(target) == 3 else pov.wall_center(rig)
+        ball = self.followed_ball() if follow else None
+        if ball is not None:
+            ball = np.round(ball / FOLLOW_STEP_M) * FOLLOW_STEP_M     # the view is worked out again per step
+            if self.cfg.get("pov_follow") == "look":    # pan and tilt: the eye turns to the ball
+                target = ball
+            else:                                       # left-right and up-down: the eye moves with the ball
+                eye = np.array([ball[0], ball[1], eye[2]])
         return eye, target
+
+    def followed_ball(self) -> np.ndarray | None:
+        """Where the point of view's eye follows the ball to (room, m), or None: not following, or the
+        ball not placed in the room yet (the eye and target as set are used meanwhile)."""
+        if self.cfg.get("pov", "projector") != "custom" or self.cfg.get("pov_follow", "off") not in ("look", "move"):
+            return None
+        return self._ball_room
+
+    def follow_ball(self, ball, dt: float) -> None:
+        """Each frame: the ball's place in the room for a point of view that follows it (pov_follow),
+        smoothed so the picture doesn't shake with the tracker. Where the ball was lost it stays put."""
+        if self.cfg.get("pov", "projector") != "custom" or self.cfg.get("pov_follow", "off") not in ("look", "move"):
+            self._ball_room = None
+            return
+        if ball.state == "lost" or ball.r <= 0 or self.rig is None:
+            return
+        d = self._ball_depth(ball)
+        if d is None:
+            return
+        lead = bool(self.cfg.get("lead_visuals", True))
+        c = [ball.x, ball.y] if lead else [ball.x_now, ball.y_now]
+        _, XA = self.rig.to_projector([c], [d])
+        P = self.rig.to_room(XA)[0]
+        if not np.isfinite(P).all():
+            return
+        if self._ball_room is None:
+            self._ball_room = P
+        else:
+            k = min(1.0, max(dt, 0.0) / max(float(self.cfg.get("pov_follow_smoothing_s", 0.3)), 1e-3))
+            self._ball_room = self._ball_room + (P - self._ball_room) * k
 
     @property
     def view(self) -> np.ndarray | None:
@@ -746,6 +786,9 @@ class Projection:
                                 or None}
         et = self.eye_and_target() if mode == "custom" else None
         if et is not None:
+            out["point_of_view"]["follow"] = self.cfg.get("pov_follow", "off")
+            if self.followed_ball() is not None:
+                out["point_of_view"]["ball_m"] = [round(float(v), 3) for v in self.followed_ball()]
             out["point_of_view"].update(eye_m=[round(float(v), 3) for v in et[0]],
                                         looking_at_m=[round(float(v), 3) for v in et[1]],
                                         camera_m=[round(float(v), 3) for v in self.rig.camera_in_room])
