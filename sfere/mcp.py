@@ -95,8 +95,8 @@ TOOLS = [
            "debug_marker": {"type": "boolean"}, "fullscreen": {"type": "string"}, "window": {"type": "boolean"},
            "tap_tempo": {"type": "boolean"}, "bouncing_ball": {"type": ["boolean", "string"]},
            "bounce_speed": {"type": "number"}, "bounce_with_music": {"type": "boolean"}}), "show"),
-    ("record", "Start or stop recording, or read its status. Recordings go to ~/Videos/sfere: the output with the "
-     "music, the camera, and the music as WAV, as separate files or (layout 'stacked') as one video with the output "
+    ("record", "Start or stop recording, or read its status. Recordings go to ~/Videos/sfere: the output and the "
+     "camera, each with the music added when the recording stops, and the music as WAV, as separate files or (layout 'stacked') as one video with the output "
      "on top and the camera below. Settings (output, camera, layout, height 720/1080/1440/0 for full, fps, "
      "folder) can change while not recording. Files are finished in the background after stop; status lists them.",
      _obj({"action": {"type": "string", "enum": ["start", "stop", "status"], "default": "status"},

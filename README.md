@@ -32,7 +32,7 @@ With a touch screen connected, the control window switches to large controls and
 | `Esc` | leave fullscreen |
 | `B` | black out |
 | `T` | tap tempo |
-| `R` | start/stop recording |
+| `R` | start/stop recording (the output and the camera, each with the music) |
 | `A` | cycle through the scenes |
 | `J` | start/stop a DJ set (Music tab) |
 | `M` | mirror |

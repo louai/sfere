@@ -1938,9 +1938,10 @@ class Panels:
         im.separator_text("Recording")
         im.begin_disabled(rec is not None)
         _, cfg["output"] = im.checkbox("The output, with the music", bool(cfg.get("output", True)))
-        _, cfg["camera"] = im.checkbox("The camera, and the music as a WAV file", bool(cfg.get("camera", True)))
+        _, cfg["camera"] = im.checkbox("The camera, with the music, and the music as a WAV file", bool(cfg.get("camera", True)))
         if im.is_item_hovered():
-            im.set_tooltip("Replay a recorded session with --video <camera file> --audio-file <WAV file>")
+            im.set_tooltip("The music is added to the camera video when the recording stops.\n"
+                           "Replay a recorded session with --video <camera file> --audio-file <WAV file>")
         layouts = ["separate", "stacked"]
         both = bool(cfg.get("output", True)) and bool(cfg.get("camera", True))
         im.begin_disabled(not both)

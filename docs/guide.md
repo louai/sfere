@@ -227,7 +227,7 @@ The music comes from Audius (audius.co), an open platform where artists share th
 Press **Record** at the top of the control window, or the R key. The button turns red and counts the time; press it again to stop. A recording saves up to three files in `~/Videos/sfere`, named by the time it started:
 
 - **...-output.mp4**: what the output shows, with the music.
-- **...-camera.mp4**: what the camera saw, mirrored like the Camera tab.
+- **...-camera.mp4**: what the camera saw, mirrored like the Camera tab, with the music.
 - **...-audio.wav**: the music sfere listened to.
 
 The camera file and the WAV file replay the whole session, with the tracking and the beats, so you can try other scenes on it later:
@@ -243,7 +243,7 @@ In the Output tab, under **Recording**:
 - **Output size** and **Output frame rate**: 1080p at 30 fps by default. **Full render** records every pixel sfere draws, which makes large files;
 - **Folder**: where the files go. **Open folder** shows it.
 
-Recording uses the graphics chip to encode video when it can, so the show doesn't slow down. If the computer can't keep up, a recording skips frames rather than slowing the output; the status line counts them. Finishing a recording takes a moment after you stop it, while the sound is added. This happens in the background: you can keep performing, or quit sfere straight away. If sfere has already quit when the files are ready, a desktop notification says where they are.
+Recording uses the graphics chip to encode video when it can, so the show doesn't slow down. If the computer can't keep up, a recording skips frames rather than slowing the output; the status line counts them. Finishing a recording takes a moment after you stop it, while the music is added to the output and camera videos. This happens in the background: you can keep performing, or quit sfere straight away. If sfere has already quit when the files are ready, a desktop notification says where they are.
 
 ### Virtual camera
 

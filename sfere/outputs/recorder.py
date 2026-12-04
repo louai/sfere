@@ -1,10 +1,11 @@
-"""Recording: the output (with the music), the camera input, and the music as a WAV file.
+"""Recording: the output and the camera, each with the music, and the music as a WAV file.
 
 A session writes into one folder, files named by start time:
     sfere-<stamp>-output.mp4    what the output window shows, with the music
-    sfere-<stamp>-camera.mp4    the camera as the tracker saw it (mirrored like the Camera tab)
+    sfere-<stamp>-camera.mp4    the camera as the tracker saw it (mirrored like the Camera tab), with the music
     sfere-<stamp>-audio.wav     the music sfere analysed
-The camera video and the WAV replay a session: `sfere --video ...camera.mp4 --audio-file ...audio.wav`.
+The music is added to both videos once the recording stops. The camera video and the WAV
+replay a session: `sfere --video ...camera.mp4 --audio-file ...audio.wav`.
 With layout "stacked", the output and the camera end up in one video instead,
     sfere-<stamp>-stacked.mp4   the output on top, the camera below at the same width, with the music
 made from the separate videos when the recording stops (which are then removed).
